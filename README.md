@@ -4,6 +4,8 @@
 
 Chain LLM calls together with automatic retries, caching, cost tracking, and parallel execution. Think "LangChain but actually simple."
 
+**Documentation:** <https://pinhead001.github.io/catena/>
+
 ```python
 from catena import Chain, Context
 from catena import providers
@@ -462,6 +464,16 @@ async for chunk in provider.stream(
 
 # Cache repeated calls (MemoryCache, SQLiteCache)
 provider = provider.cached(cache: Cache, ttl: float = None)
+```
+
+## Development
+
+```bash
+pip install -e ".[dev,all]"
+python -m ruff check . && python -m mypy src && python -m pytest
+
+pip install -e ".[docs]"   # Python 3.11+
+zensical serve             # docs preview at http://localhost:8000
 ```
 
 ## License

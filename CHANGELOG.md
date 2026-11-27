@@ -12,6 +12,9 @@
   `cache_write_tokens`, filled in by the Anthropic and OpenAI providers, and
   cost prices cache reads, cache writes (including 1-hour / 24-hour retention)
   and long-context surcharges.
+- **Documentation site** (`docs/`, built with Zensical): guides for every
+  feature plus an API reference generated from the docstrings. Build it with
+  `pip install -e ".[docs]"` and `zensical serve`.
 - Prices for current OpenAI models (GPT-6.2 Astra and Sol, GPT-6.1, GPT-6,
   GPT-5.x, GPT-4.1, o-series). `set_price()` takes cache rates;
   `catena.models.price_for()` and `ModelPrice` describe a model's full price.
