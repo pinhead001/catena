@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Prompt caching for Anthropic**: `providers.anthropic(prompt_cache=True)` (or
+  `"1h"`, or `prompt_cache=` per call) caches the tools, system prompt and
+  conversation so later calls in a chain or tool loop reread them at a tenth of
+  the input price or less.
+- **Cache-aware usage and cost**: `Usage` gains `cache_read_tokens` and
+  `cache_write_tokens`, filled in by the Anthropic and OpenAI providers, and
+  cost prices cache reads, cache writes (including 1-hour / 24-hour retention)
+  and long-context surcharges.
+- Prices for current OpenAI models (GPT-6.2 Astra and Sol, GPT-6.1, GPT-6,
+  GPT-5.x, GPT-4.1, o-series). `set_price()` takes cache rates;
+  `catena.models.price_for()` and `ModelPrice` describe a model's full price.
+
+### Changed (may affect existing code)
+
+- The OpenAI provider defaults to `gpt-6.2-sol` (was `gpt-4o`).
+- `max_tokens` goes to OpenAI as `max_completion_tokens`; reasoning models
+  reject `max_tokens`. Servers set with `base_url` (Ollama, vLLM) still get
+  `max_tokens`.
+- `Usage.input_tokens` from the Anthropic provider now counts the whole prompt,
+  cached parts included (Anthropic reports only the uncached remainder).
+- `PRICING` values are `ModelPrice` objects instead of `(input, output)` tuples.
+
 ## 0.4.0
 
 ### Added

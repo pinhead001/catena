@@ -7,7 +7,7 @@ from catena import Chain, Context, Message, providers
 
 async def main():
     # Create a provider (uses OPENAI_API_KEY from env)
-    provider = providers.openai(model="gpt-4o-mini")
+    provider = providers.openai(model="gpt-6-luna")
 
     # Create a chain
     chain = Chain(name="analyzer")

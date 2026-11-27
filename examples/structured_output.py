@@ -31,7 +31,7 @@ Due: October 1, 2026
 
 
 async def main():
-    provider = providers.openai(model="gpt-4o-mini")
+    provider = providers.openai(model="gpt-6-luna")
 
     result = await provider.complete_structured(
         [Message.user(f"Extract this invoice:\n{INVOICE_TEXT}")],

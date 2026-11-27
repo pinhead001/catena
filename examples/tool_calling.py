@@ -29,7 +29,7 @@ def convert_currency(amount: float, to: Literal["EUR", "GBP"]) -> str:
 
 
 async def main():
-    provider = providers.openai(model="gpt-4o-mini")
+    provider = providers.openai(model="gpt-6-luna")
     tools = [get_weather, convert_currency]
 
     # run_tools calls the model, runs the tools it asks for, sends the results

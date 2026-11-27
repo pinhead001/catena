@@ -1,5 +1,7 @@
 """Tests for data models."""
 
+import pytest
+
 from catena.models import Message, Response, Role, StreamChunk, ToolCall, Usage, calculate_cost
 
 
@@ -143,3 +145,77 @@ def test_context_add_response_records_message_and_usage():
     assert ctx.messages[-1].role == Role.ASSISTANT
     assert ctx.usage.cost_usd == 0.03
     assert ctx.usage.input_tokens == 3
+
+
+def test_cost_prices_cache_reads_and_writes():
+    # claude-opus-5-5 per million: input $4, cache read $0.20, 5-minute write
+    # $5 (1.25x), 1-hour write $8 (2x), output $20.
+    cost = calculate_cost(
+        "claude-opus-5-5",
+        input_tokens=10_000,
+        output_tokens=0,
+        cache_read_tokens=4_000,
+        cache_write_tokens=4_000,
+        cache_write_long_tokens=1_000,
+    )
+
+    assert cost == pytest.approx((2_000 * 4 + 4_000 * 0.2 + 3_000 * 5 + 1_000 * 8) / 1e6)
+
+
+def test_cache_read_price_defaults():
+    # Claude models without an explicit cache price read at 0.1x input.
+    assert calculate_cost("claude-opus-5", 1_000_000, 0, cache_read_tokens=1_000_000) == 0.5
+    # Older OpenAI models bill cache writes as plain input.
+    assert calculate_cost("gpt-4o", 1_000_000, 0, cache_write_tokens=1_000_000) == 2.5
+    # A price without a cache rate charges reads at the full input price.
+    assert calculate_cost("gpt-4-turbo", 1_000_000, 0, cache_read_tokens=1_000_000) == 10.0
+
+
+@pytest.mark.parametrize(
+    ("model", "prompt", "expected"),
+    [
+        # gpt-6.2-sol: $2 / $10 up to 272K prompt tokens, then $4 / $15.
+        ("gpt-6.2-sol", 272_000, (272_000 * 2 + 1_000_000 * 10) / 1e6),
+        ("gpt-6.2-sol", 300_000, (300_000 * 4 + 1_000_000 * 15) / 1e6),
+        # claude-haiku-5-5: $0.10 / $0.50 up to 100K, then $0.50 / $2.50.
+        ("claude-haiku-5-5", 150_000, (150_000 * 0.5 + 1_000_000 * 2.5) / 1e6),
+    ],
+)
+def test_long_context_tier(model, prompt, expected):
+    assert calculate_cost(model, prompt, 1_000_000) == pytest.approx(expected)
+
+
+def test_long_context_tier_scales_cache_rates():
+    # Past 272K, gpt-6.2-sol's cache read doubles with the input: $0.20.
+    cost = calculate_cost("gpt-6.2-sol", 300_000, 0, cache_read_tokens=300_000)
+
+    assert cost == pytest.approx(300_000 * 0.2 / 1e6)
+
+
+def test_current_openai_models_are_priced_by_their_own_entry():
+    from catena.models import price_for
+
+    assert price_for("gpt-6.2-sol").input == 2.0
+    assert price_for("gpt-6.2-astra").input == 8.0
+    assert price_for("gpt-6-sol").cached_input == 0.2  # not gpt-6.2-sol's $0.10
+    assert price_for("o3-mini").cached_input == 0.55  # not o3's
+    assert price_for("gpt-5.4-mini").input == 0.75  # not gpt-5.4's
+    assert price_for("my-local-model") is None
+
+
+def test_set_price_with_cache_rates(monkeypatch):
+    from catena import models
+
+    monkeypatch.setattr(models, "PRICING", dict(models.PRICING))
+    models.set_price("my-model", 1.0, 2.0, cached_input_per_million=0.1)
+
+    assert calculate_cost("my-model", 1_000_000, 0, cache_read_tokens=1_000_000) == 0.1
+
+
+def test_usage_arithmetic_carries_cache_counts():
+    a = Usage(input_tokens=100, cache_read_tokens=60, cache_write_tokens=20)
+    b = Usage(input_tokens=50, cache_read_tokens=10, cache_write_tokens=5)
+
+    assert (a + b).cache_read_tokens == 70
+    assert (a - b).cache_write_tokens == 15
+    assert Response.from_dict(Response(content="x", usage=a).to_dict()).usage == a

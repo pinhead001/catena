@@ -33,7 +33,7 @@ class LLMProvider(Provider):
         ```python
         from catena import providers
 
-        provider = providers.llm("gpt-4o-mini")
+        provider = providers.llm("gpt-6-luna")
         response = await provider.complete([Message.user("Hello!")])
         ```
     """
