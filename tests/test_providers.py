@@ -390,11 +390,12 @@ async def test_openai_sends_temperature_and_max_tokens_only_when_given(monkeypat
 
     await provider.complete([Message.user("hi")])
     assert "temperature" not in create.call_args.kwargs
-    assert "max_tokens" not in create.call_args.kwargs
+    assert "max_completion_tokens" not in create.call_args.kwargs
 
     await provider.complete([Message.user("hi")], temperature=0.2, max_tokens=50)
     assert create.call_args.kwargs["temperature"] == 0.2
-    assert create.call_args.kwargs["max_tokens"] == 50
+    assert create.call_args.kwargs["max_completion_tokens"] == 50
+    assert "max_tokens" not in create.call_args.kwargs
 
 
 @pytest.mark.asyncio
@@ -634,3 +635,296 @@ async def test_openai_system_argument_alone_opens_the_conversation(monkeypatch):
     await OpenAIProvider(api_key="test").complete([Message.user("hi")], system="Be terse.")
 
     assert create.call_args.kwargs["messages"][0] == {"role": "system", "content": "Be terse."}
+
+
+# --- Token limits, prompt caching and cache-aware cost ---------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("base_url", "env", "expected"),
+    [
+        (None, None, "max_completion_tokens"),
+        ("https://api.openai.com/v1", None, "max_completion_tokens"),
+        ("http://localhost:11434/v1", None, "max_tokens"),
+        (None, "http://localhost:8000/v1", "max_tokens"),
+    ],
+)
+async def test_openai_token_limit_name_depends_on_the_server(monkeypatch, base_url, env, expected):
+    if env:
+        monkeypatch.setenv("OPENAI_BASE_URL", env)
+    else:
+        monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    create = _fake_openai_create(monkeypatch)
+
+    await OpenAIProvider(api_key="test", base_url=base_url).complete(
+        [Message.user("hi")], max_tokens=50
+    )
+
+    sent = create.call_args.kwargs
+    other = ({"max_tokens", "max_completion_tokens"} - {expected}).pop()
+    assert sent[expected] == 50
+    assert other not in sent
+
+
+def test_openai_defaults_to_a_current_model(monkeypatch):
+    _fake_openai_create(monkeypatch)
+
+    assert OpenAIProvider(api_key="test").default_model == "gpt-6.2-sol"
+
+
+def _openai_completion(**prompt_details) -> object:
+    from openai.types.chat import ChatCompletion
+
+    return ChatCompletion.model_validate(
+        {
+            "id": "chatcmpl-1",
+            "object": "chat.completion",
+            "created": 0,
+            "model": "gpt-6.2-sol",
+            "choices": [
+                {
+                    "index": 0,
+                    "finish_reason": "stop",
+                    "message": {"role": "assistant", "content": "ok"},
+                }
+            ],
+            "usage": {
+                "prompt_tokens": 10_000,
+                "completion_tokens": 1_000,
+                "total_tokens": 11_000,
+                "prompt_tokens_details": prompt_details,
+            },
+        }
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kwargs", "expected_cost"),
+    [
+        # 2,000 uncached at $2 + 6,000 read at $0.10 + 2,000 written at $2.50
+        # + 1,000 output at $10, per million tokens.
+        ({}, 0.0196),
+        # Writes kept 24 hours cost twice the input price: $4.
+        ({"prompt_cache_retention": "24h"}, 0.0226),
+    ],
+)
+async def test_openai_usage_counts_cached_and_written_tokens(monkeypatch, kwargs, expected_cost):
+    create = AsyncMock(
+        return_value=_openai_completion(cached_tokens=6_000, cache_write_tokens=2_000)
+    )
+    fake_client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    monkeypatch.setattr(openai_module, "AsyncOpenAI", lambda **kw: fake_client)
+
+    response = await OpenAIProvider(api_key="test").complete([Message.user("hi")], **kwargs)
+
+    assert response.usage.input_tokens == 10_000
+    assert response.usage.cache_read_tokens == 6_000
+    assert response.usage.cache_write_tokens == 2_000
+    assert response.usage.cost_usd == pytest.approx(expected_cost)
+
+
+def _anthropic_message(**usage) -> object:
+    from anthropic.types import Message as AnthropicMessage
+
+    return AnthropicMessage.model_validate(
+        {
+            "id": "msg_1",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-opus-5-5",
+            "content": [{"type": "text", "text": "ok"}],
+            "stop_reason": "end_turn",
+            "stop_sequence": None,
+            "usage": usage,
+        }
+    )
+
+
+def _capture_anthropic(monkeypatch, message=None) -> AsyncMock:
+    create = AsyncMock(
+        return_value=message or _anthropic_message(input_tokens=1, output_tokens=1)
+    )
+    fake_client = SimpleNamespace(messages=SimpleNamespace(create=create))
+    monkeypatch.setattr(anthropic_module, "AsyncAnthropic", lambda **kwargs: fake_client)
+    return create
+
+
+def _validated_anthropic_request(sent: dict) -> None:
+    """Check the request against the SDK's own parameter types."""
+    from anthropic.types import TextBlockParam, ToolParam
+
+    messages = TypeAdapter(list[MessageParam])
+    for message in messages.validate_python(sent["messages"]):
+        if not isinstance(message["content"], str):
+            list(message["content"])  # iterables validate when read
+    if isinstance(sent.get("system"), list):
+        system = TypeAdapter(list[TextBlockParam])
+        list(system.validate_python(sent["system"]))
+    if "tools" in sent:
+        tools = TypeAdapter(list[ToolParam])
+        list(tools.validate_python(sent["tools"]))
+
+
+@pytest.mark.asyncio
+async def test_anthropic_prompt_cache_is_off_by_default(monkeypatch):
+    create = _capture_anthropic(monkeypatch)
+
+    await AnthropicProvider(api_key="test").complete(
+        [Message.user("hi")], system="Be terse.", tools=[Tool(name="t", description="T.")]
+    )
+
+    assert "cache_control" not in repr(create.call_args.kwargs)
+
+
+@pytest.mark.asyncio
+async def test_anthropic_prompt_cache_marks_system_and_latest_turn(monkeypatch):
+    create = _capture_anthropic(monkeypatch)
+    provider = AnthropicProvider(api_key="test", prompt_cache=True)
+
+    await provider.complete(_TOOL_HISTORY, tools=[Tool(name="get_weather", description="W.")])
+
+    sent = create.call_args.kwargs
+    _validated_anthropic_request(sent)
+    marker = {"type": "ephemeral"}
+    assert sent["system"] == [{"type": "text", "text": "Be terse.", "cache_control": marker}]
+    assert "cache_control" not in sent["tools"][-1]  # the system marker covers tools too
+    last_turn = sent["messages"][-1]["content"]
+    assert last_turn[-1]["cache_control"] == marker
+    assert all("cache_control" not in block for block in last_turn[:-1])
+    earlier = repr(sent["messages"][:-1])
+    assert "cache_control" not in earlier
+    assert _TOOL_HISTORY[0].content == "Be terse."  # the caller's messages are untouched
+
+
+@pytest.mark.asyncio
+async def test_anthropic_prompt_cache_marks_last_tool_when_there_is_no_system(monkeypatch):
+    create = _capture_anthropic(monkeypatch)
+    tools = [Tool(name="a", description="A."), Tool(name="b", description="B.")]
+
+    await AnthropicProvider(api_key="test", prompt_cache="1h").complete(
+        [Message.user("hi")], tools=tools
+    )
+
+    sent = create.call_args.kwargs
+    _validated_anthropic_request(sent)
+    marker = {"type": "ephemeral", "ttl": "1h"}
+    assert "system" not in sent
+    assert sent["tools"][-1]["cache_control"] == marker
+    assert "cache_control" not in sent["tools"][0]
+    assert sent["messages"] == [
+        {"role": "user", "content": [{"type": "text", "text": "hi", "cache_control": marker}]}
+    ]
+
+
+@pytest.mark.asyncio
+async def test_anthropic_prompt_cache_can_be_set_per_call(monkeypatch):
+    create = _capture_anthropic(monkeypatch)
+    cached = AnthropicProvider(api_key="test", prompt_cache=True)
+    plain = AnthropicProvider(api_key="test")
+
+    await cached.complete([Message.user("hi")], prompt_cache=False)
+    assert "cache_control" not in repr(create.call_args.kwargs)
+
+    await plain.complete([Message.user("hi")], prompt_cache="5m")
+    assert "cache_control" in repr(create.call_args.kwargs["messages"])
+    assert "prompt_cache" not in create.call_args.kwargs
+
+
+def test_anthropic_rejects_an_unknown_prompt_cache_value(monkeypatch):
+    _capture_anthropic(monkeypatch)
+
+    with pytest.raises(ValueError, match="prompt_cache"):
+        AnthropicProvider(api_key="test", prompt_cache="10m")
+
+
+@pytest.mark.asyncio
+async def test_anthropic_stream_uses_prompt_cache_too(monkeypatch):
+    final = _anthropic_message(input_tokens=1, output_tokens=1)
+    stream_kwargs: dict = {}
+
+    def fake_stream_call(**kwargs):
+        stream_kwargs.update(kwargs)
+        return _FakeAnthropicStream(["ok"], final)
+
+    fake_client = SimpleNamespace(messages=SimpleNamespace(stream=fake_stream_call))
+    monkeypatch.setattr(anthropic_module, "AsyncAnthropic", lambda **kwargs: fake_client)
+
+    provider = AnthropicProvider(api_key="test", prompt_cache=True)
+    [c async for c in provider.stream([Message.user("hi")], system="Be terse.")]
+
+    assert stream_kwargs["system"][0]["cache_control"] == {"type": "ephemeral"}
+
+
+@pytest.mark.asyncio
+async def test_anthropic_usage_counts_the_whole_prompt_and_prices_cache_tokens(monkeypatch):
+    message = _anthropic_message(
+        input_tokens=1_000,
+        output_tokens=100,
+        cache_read_input_tokens=9_000,
+        cache_creation_input_tokens=2_000,
+        cache_creation={"ephemeral_5m_input_tokens": 1_500, "ephemeral_1h_input_tokens": 500},
+    )
+    _capture_anthropic(monkeypatch, message)
+
+    response = await AnthropicProvider(api_key="test").complete([Message.user("hi")])
+
+    usage = response.usage
+    assert usage.input_tokens == 12_000  # uncached + read + written
+    assert (usage.cache_read_tokens, usage.cache_write_tokens) == (9_000, 2_000)
+    # Opus 5.5 per million: 1,000 at $4, 9,000 read at $0.20, 1,500 written
+    # for 5 minutes at $5, 500 written for an hour at $8, 100 output at $20.
+    assert usage.cost_usd == pytest.approx(0.0193)
+
+
+def _without_cache_markers(value):
+    if isinstance(value, dict):
+        return {k: _without_cache_markers(v) for k, v in value.items() if k != "cache_control"}
+    if isinstance(value, list):
+        return [_without_cache_markers(v) for v in value]
+    return value
+
+
+@pytest.mark.asyncio
+async def test_anthropic_tool_loop_requests_share_a_cacheable_prefix(monkeypatch):
+    """Each request must start with the previous one, byte for byte, or nothing is reread."""
+    from catena import tool
+
+    @tool
+    def add(a: int, b: int) -> int:
+        """Add two numbers."""
+        return a + b
+
+    def tool_use(id: str, a: int, b: int) -> object:
+        message = _anthropic_message(input_tokens=1, output_tokens=1)
+        message.content = [
+            message.content[0].model_copy(update={"text": "Adding."}),
+            __import__("anthropic").types.ToolUseBlock(
+                type="tool_use", id=id, name="add", input={"a": a, "b": b}
+            ),
+        ]
+        message.stop_reason = "tool_use"
+        return message
+
+    replies = [
+        tool_use("t1", 2, 40),
+        tool_use("t2", 42, 1),
+        _anthropic_message(input_tokens=1, output_tokens=1),
+    ]
+    create = AsyncMock(side_effect=replies)
+    fake_client = SimpleNamespace(messages=SimpleNamespace(create=create))
+    monkeypatch.setattr(anthropic_module, "AsyncAnthropic", lambda **kwargs: fake_client)
+
+    provider = AnthropicProvider(api_key="test", prompt_cache=True)
+    await provider.run_tools([Message.user("2 + 40 + 1?")], tools=[add], system="Be exact.")
+
+    requests = [_without_cache_markers(call.kwargs) for call in create.call_args_list]
+    assert len(requests) == 3
+    for previous, current in zip(requests, requests[1:]):
+        assert current["system"] == previous["system"]
+        assert current["tools"] == previous["tools"]
+        assert current["messages"][: len(previous["messages"])] == previous["messages"]
+    # And each request marks its own last turn for the next one to reread.
+    for call in create.call_args_list:
+        assert call.kwargs["messages"][-1]["content"][-1]["cache_control"] == {"type": "ephemeral"}

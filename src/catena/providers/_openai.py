@@ -74,6 +74,7 @@ def _request_kwargs(
     system: str | None,
     temperature: float | None,
     max_tokens: int | None,
+    max_tokens_name: str = "max_completion_tokens",
 ) -> dict[str, Any]:
     """Build the arguments shared by complete() and stream()."""
     request: dict[str, Any] = {
@@ -84,8 +85,31 @@ def _request_kwargs(
     if temperature is not None:
         request["temperature"] = temperature
     if max_tokens is not None:
-        request["max_tokens"] = max_tokens
+        request[max_tokens_name] = max_tokens
     return request
+
+
+def _usage(usage: Any, model_name: str, long_retention: bool) -> Usage:
+    """Catena usage from OpenAI's; prompt_tokens already counts cached tokens."""
+    if usage is None:
+        return Usage()
+    details = getattr(usage, "prompt_tokens_details", None)
+    cache_read = getattr(details, "cached_tokens", None) or 0
+    cache_write = getattr(details, "cache_write_tokens", None) or 0
+    return Usage(
+        input_tokens=usage.prompt_tokens,
+        output_tokens=usage.completion_tokens,
+        cost_usd=calculate_cost(
+            model_name,
+            usage.prompt_tokens,
+            usage.completion_tokens,
+            cache_read_tokens=cache_read,
+            cache_write_tokens=cache_write,
+            cache_write_long_tokens=cache_write if long_retention else 0,
+        ),
+        cache_read_tokens=cache_read,
+        cache_write_tokens=cache_write,
+    )
 
 
 def _tool_kwargs(tools: list[Tool] | None, tool_choice: str | None) -> dict[str, Any]:
@@ -100,13 +124,16 @@ def _tool_kwargs(tools: list[Tool] | None, tool_choice: str | None) -> dict[str,
 
 
 class OpenAIProvider(Provider):
-    """OpenAI API provider.
+    """OpenAI API provider, or any server with an OpenAI-compatible API (`base_url`).
+
+    OpenAI caches long prompts on its own; cache reads and writes show up in
+    each response's usage and cost.
 
     Example:
         ```python
         from catena import providers
 
-        provider = providers.openai(model="gpt-4o")
+        provider = providers.openai()  # gpt-6.2-sol
         response = await provider.complete([Message.user("Hello!")])
         ```
     """
@@ -114,7 +141,7 @@ class OpenAIProvider(Provider):
     def __init__(
         self,
         api_key: str | None = None,
-        model: str = "gpt-4o",
+        model: str = "gpt-6.2-sol",
         base_url: str | None = None,
     ) -> None:
         try:
@@ -129,6 +156,29 @@ class OpenAIProvider(Provider):
             api_key=api_key or os.environ.get("OPENAI_API_KEY"),
             base_url=base_url,
         )
+        # OpenAI takes max_completion_tokens (max_tokens is deprecated and rejected
+        # by reasoning models); compatible servers may know only max_tokens.
+        server = base_url or os.environ.get("OPENAI_BASE_URL")
+        is_openai = server is None or "api.openai.com" in server
+        self._max_tokens_name = "max_completion_tokens" if is_openai else "max_tokens"
+
+    def _request(
+        self,
+        model_name: str,
+        messages: list[Message],
+        system: str | None,
+        temperature: float | None,
+        max_tokens: int | None,
+        tools: list[Tool] | None,
+        tool_choice: str | None,
+    ) -> dict[str, Any]:
+        """The request arguments shared by complete() and stream()."""
+        return {
+            **_request_kwargs(
+                model_name, messages, system, temperature, max_tokens, self._max_tokens_name
+            ),
+            **_tool_kwargs(tools, tool_choice),
+        }
 
     async def complete(
         self,
@@ -144,23 +194,22 @@ class OpenAIProvider(Provider):
     ) -> Response:
         """Generate a completion using OpenAI.
 
-        `temperature` and `max_tokens` are sent only when given. For models
-        that take `max_completion_tokens` instead, pass it as a keyword argument.
+        `temperature` and `max_tokens` are sent only when given; `max_tokens`
+        goes out as `max_completion_tokens` to OpenAI itself. Other keyword
+        arguments (`reasoning_effort`, `prompt_cache_key`, ...) are passed through.
         """
         model_name = model or self.default_model
 
         response = await self._client.chat.completions.create(
-            **_request_kwargs(model_name, messages, system, temperature, max_tokens),
-            **_tool_kwargs(tools, tool_choice),
+            **self._request(
+                model_name, messages, system, temperature, max_tokens, tools, tool_choice
+            ),
             **kwargs,
         )
 
         message = response.choices[0].message
         content = message.content or ""
-        usage_data = response.usage
-
-        input_tokens = usage_data.prompt_tokens if usage_data else 0
-        output_tokens = usage_data.completion_tokens if usage_data else 0
+        long_retention = kwargs.get("prompt_cache_retention") == "24h"
 
         tool_calls = [
             _parse_tool_call(tc.id, tc.function.name, tc.function.arguments)
@@ -171,11 +220,7 @@ class OpenAIProvider(Provider):
         return Response(
             content=content,
             model=model_name,
-            usage=Usage(
-                input_tokens=input_tokens,
-                output_tokens=output_tokens,
-                cost_usd=calculate_cost(model_name, input_tokens, output_tokens),
-            ),
+            usage=_usage(response.usage, model_name, long_retention),
             metadata={"finish_reason": response.choices[0].finish_reason},
             tool_calls=tool_calls,
         )
@@ -196,16 +241,16 @@ class OpenAIProvider(Provider):
         model_name = model or self.default_model
 
         response = await self._client.chat.completions.create(
-            **_request_kwargs(model_name, messages, system, temperature, max_tokens),
-            **_tool_kwargs(tools, tool_choice),
+            **self._request(
+                model_name, messages, system, temperature, max_tokens, tools, tool_choice
+            ),
             stream=True,
             stream_options={"include_usage": True},
             **kwargs,
         )
 
         finish_reason: str | None = None
-        input_tokens = 0
-        output_tokens = 0
+        usage_data: Any = None
         content = ""
         # Tool calls arrive in pieces keyed by index: the id and name once,
         # the JSON arguments a fragment at a time.
@@ -213,8 +258,7 @@ class OpenAIProvider(Provider):
 
         async for chunk in response:
             if chunk.usage:
-                input_tokens = chunk.usage.prompt_tokens
-                output_tokens = chunk.usage.completion_tokens
+                usage_data = chunk.usage
             if not chunk.choices:
                 continue
             choice = chunk.choices[0]
@@ -231,11 +275,7 @@ class OpenAIProvider(Provider):
                 content += delta
                 yield StreamChunk(delta=delta)
 
-        usage = Usage(
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            cost_usd=calculate_cost(model_name, input_tokens, output_tokens),
-        )
+        usage = _usage(usage_data, model_name, kwargs.get("prompt_cache_retention") == "24h")
         yield StreamChunk(
             done=True,
             finish_reason=finish_reason,

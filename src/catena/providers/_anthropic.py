@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import Any, Literal
 
 from catena.models import Message, Response, Role, StreamChunk, ToolCall, Usage, calculate_cost
 from catena.providers.base import Provider
@@ -78,6 +78,45 @@ def _request_kwargs(
     return request
 
 
+PromptCache = bool | Literal["5m", "1h"]
+
+
+def _cache_control(prompt_cache: PromptCache) -> dict[str, str] | None:
+    """The cache_control marker for a prompt_cache setting (None: caching off)."""
+    if prompt_cache is False:
+        return None
+    if prompt_cache is True or prompt_cache == "5m":
+        return {"type": "ephemeral"}
+    if prompt_cache == "1h":
+        return {"type": "ephemeral", "ttl": "1h"}
+    raise ValueError(f'prompt_cache must be True, False, "5m" or "1h", got {prompt_cache!r}')
+
+
+def _add_cache_breakpoints(request: dict[str, Any], marker: dict[str, str]) -> None:
+    """Mark the end of the fixed prefix and the end of the conversation for caching.
+
+    The first breakpoint (on the system prompt, or the last tool when there is
+    no system prompt) caches tools and system together; the second, on the last
+    block of the last message, lets the next request reread everything so far.
+    """
+    if request.get("system"):
+        request["system"] = [{"type": "text", "text": request["system"], "cache_control": marker}]
+    elif request.get("tools"):
+        *earlier, last_tool = request["tools"]
+        request["tools"] = [*earlier, {**last_tool, "cache_control": marker}]
+
+    # Write every message as blocks, so a turn sent now as the marked last
+    # message reappears byte for byte as history in the next request.
+    for message in request["messages"]:
+        if isinstance(message["content"], str) and message["content"]:
+            message["content"] = [{"type": "text", "text": message["content"]}]
+
+    last = request["messages"][-1]
+    content = last["content"]
+    if content and not isinstance(content, str):  # an empty turn has no block to mark
+        last["content"] = [*content[:-1], {**content[-1], "cache_control": marker}]
+
+
 def _tool_kwargs(
     tools: list[Tool] | None, tool_choice: str | None, system: str | None
 ) -> tuple[dict[str, Any], str | None]:
@@ -97,6 +136,29 @@ def _tool_kwargs(
     return request, system
 
 
+def _usage(usage: Any, model_name: str) -> Usage:
+    """Catena usage from Anthropic's, where input_tokens excludes cached tokens."""
+    cache_read = getattr(usage, "cache_read_input_tokens", None) or 0
+    cache_write = getattr(usage, "cache_creation_input_tokens", None) or 0
+    breakdown = getattr(usage, "cache_creation", None)
+    long_writes = getattr(breakdown, "ephemeral_1h_input_tokens", None) or 0
+    input_tokens = usage.input_tokens + cache_read + cache_write
+    return Usage(
+        input_tokens=input_tokens,
+        output_tokens=usage.output_tokens,
+        cost_usd=calculate_cost(
+            model_name,
+            input_tokens,
+            usage.output_tokens,
+            cache_read_tokens=cache_read,
+            cache_write_tokens=cache_write,
+            cache_write_long_tokens=long_writes,
+        ),
+        cache_read_tokens=cache_read,
+        cache_write_tokens=cache_write,
+    )
+
+
 def _to_response(message: Any, model_name: str) -> Response:
     """Convert an Anthropic message to a Response; thinking blocks are left out."""
     content = ""
@@ -110,13 +172,7 @@ def _to_response(message: Any, model_name: str) -> Response:
     return Response(
         content=content,
         model=model_name,
-        usage=Usage(
-            input_tokens=message.usage.input_tokens,
-            output_tokens=message.usage.output_tokens,
-            cost_usd=calculate_cost(
-                model_name, message.usage.input_tokens, message.usage.output_tokens
-            ),
-        ),
+        usage=_usage(message.usage, model_name),
         metadata={"stop_reason": message.stop_reason},
         tool_calls=tool_calls,
     )
@@ -124,6 +180,15 @@ def _to_response(message: Any, model_name: str) -> Response:
 
 class AnthropicProvider(Provider):
     """Anthropic Claude API provider.
+
+    `prompt_cache` turns on Anthropic's prompt caching: True (or "5m") keeps
+    cached prompts for five minutes from their last use, "1h" for an hour.
+    Each call then rereads the earlier conversation, tools and system prompt
+    from the cache at a tenth of the input price or less, which pays off from
+    the second call that shares them (a chain's next step, a tool loop's next
+    turn). Writing to the cache costs 1.25x input (2x for "1h"). Prompts under
+    the model's minimum (512 to 4096 tokens) are not cached. Any call can
+    override it with `prompt_cache=`.
 
     Example:
         ```python
@@ -138,6 +203,7 @@ class AnthropicProvider(Provider):
         self,
         api_key: str | None = None,
         model: str = "claude-opus-5-5",
+        prompt_cache: PromptCache = False,
     ) -> None:
         try:
             from anthropic import AsyncAnthropic
@@ -146,7 +212,9 @@ class AnthropicProvider(Provider):
                 "Anthropic package not installed. Install with: pip install catena-ai[anthropic]"
             )
 
+        _cache_control(prompt_cache)  # reject a bad value now, not on the first call
         self.default_model = model
+        self.prompt_cache = prompt_cache
         self._client = AsyncAnthropic(
             api_key=api_key or os.environ.get("ANTHROPIC_API_KEY"),
         )
@@ -161,21 +229,42 @@ class AnthropicProvider(Provider):
         system: str | None = None,
         tools: list[Tool] | None = None,
         tool_choice: str | None = None,
+        prompt_cache: PromptCache | None = None,
         **kwargs: Any,
     ) -> Response:
         """Generate a completion using Anthropic Claude.
 
         `temperature` is sent only when given: current Claude models reject it.
+        `prompt_cache` overrides the provider's setting for this call.
         """
         model_name = model or self.default_model
-        tool_kwargs, system = _tool_kwargs(tools, tool_choice, system)
+        request = self._request(
+            model_name, messages, system, temperature, max_tokens, tools, tool_choice, prompt_cache
+        )
+        response = await self._client.messages.create(**request, **kwargs)
+        return _to_response(response, model_name)
 
-        response = await self._client.messages.create(
+    def _request(
+        self,
+        model_name: str,
+        messages: list[Message],
+        system: str | None,
+        temperature: float | None,
+        max_tokens: int | None,
+        tools: list[Tool] | None,
+        tool_choice: str | None,
+        prompt_cache: PromptCache | None,
+    ) -> dict[str, Any]:
+        """The request arguments shared by complete() and stream()."""
+        tool_kwargs, system = _tool_kwargs(tools, tool_choice, system)
+        request = {
             **_request_kwargs(model_name, messages, system, temperature, max_tokens),
             **tool_kwargs,
-            **kwargs,
-        )
-        return _to_response(response, model_name)
+        }
+        marker = _cache_control(self.prompt_cache if prompt_cache is None else prompt_cache)
+        if marker is not None:
+            _add_cache_breakpoints(request, marker)
+        return request
 
     async def stream(
         self,
@@ -187,17 +276,15 @@ class AnthropicProvider(Provider):
         system: str | None = None,
         tools: list[Tool] | None = None,
         tool_choice: str | None = None,
+        prompt_cache: PromptCache | None = None,
         **kwargs: Any,
     ) -> AsyncIterator[StreamChunk]:
         """Stream a completion using Anthropic Claude."""
         model_name = model or self.default_model
-        tool_kwargs, system = _tool_kwargs(tools, tool_choice, system)
-
-        async with self._client.messages.stream(
-            **_request_kwargs(model_name, messages, system, temperature, max_tokens),
-            **tool_kwargs,
-            **kwargs,
-        ) as stream:
+        request = self._request(
+            model_name, messages, system, temperature, max_tokens, tools, tool_choice, prompt_cache
+        )
+        async with self._client.messages.stream(**request, **kwargs) as stream:
             async for text in stream.text_stream:
                 yield StreamChunk(delta=text)
 

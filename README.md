@@ -4,11 +4,13 @@
 
 Chain LLM calls together with automatic retries, caching, cost tracking, and parallel execution. Think "LangChain but actually simple."
 
+**Documentation:** <https://pinhead001.github.io/catena/>
+
 ```python
 from catena import Chain, Context
 from catena import providers
 
-provider = providers.openai(model="gpt-4o")
+provider = providers.openai()  # gpt-6.2-sol
 chain = Chain()
 
 @chain.step()
@@ -137,14 +139,31 @@ from catena.middleware import SQLiteCache
 provider = providers.openai().cached(SQLiteCache(".catena-cache.db"))
 ```
 
+### Prompt Caching
+
+This is different from the caching above: the provider still answers, but rereads the parts of the prompt it has seen recently (tools, system prompt, earlier turns) at a fraction of the price. Chains, tool loops and structured-output retries resend the growing conversation on every call, so they benefit most.
+
+OpenAI caches long prompts on its own. For Anthropic, turn it on:
+
+```python
+provider = providers.anthropic(prompt_cache=True)   # entries last 5 minutes from last use
+provider = providers.anthropic(prompt_cache="1h")   # for gaps of 5 to 60 minutes
+await provider.complete(messages, prompt_cache=False)  # or decide per call
+```
+
+Catena marks the end of the tools and system prompt, and the end of the latest turn, so each call rereads everything before it. Rereading costs a tenth of the input price or less; writing a new entry costs 1.25x (2x for `"1h"`). That pays off from the second call that shares a prefix. Prompts below the model's minimum (512 tokens on current Claude models) are not cached.
+
+Usage shows what happened: `usage.input_tokens` is the whole prompt, and `usage.cache_read_tokens` / `usage.cache_write_tokens` are the parts read from and written to the cache. Cost accounts for both.
+
 ### Cost Tracking
 
-Every response carries its token counts and cost, and `ctx.add_response()` totals them across a chain. Prices for current OpenAI and Anthropic models are built in; a model with no known price is tracked at $0, so add your own:
+Every response carries its token counts and cost, and `ctx.add_response()` totals them across a chain. Prices for current OpenAI and Anthropic models are built in, including prompt-cache rates and long-context surcharges. A model with no known price is tracked at $0, so add your own:
 
 ```python
 from catena.models import set_price
 
 set_price("my-model", 0.50, 1.50)  # USD per million input / output tokens
+set_price("my-model", 0.50, 1.50, cached_input_per_million=0.05)
 ```
 
 ### Context & State
@@ -316,7 +335,7 @@ async def answer(ctx: Context) -> Context:
 # One-time setup, on the command line:
 #   llm keys set openai          (or: llm install llm-ollama, llm-gemini, ...)
 
-provider = providers.llm("gpt-4o-mini")   # any id from `llm models`
+provider = providers.llm("gpt-6-luna")    # any id from `llm models`
 provider = providers.llm()                # your `llm models default`
 
 response = await provider.complete([Message.user("Hello!")])
@@ -395,14 +414,15 @@ from catena import providers
 # OpenAI
 openai = providers.openai(
     api_key: str = None,  # Defaults to OPENAI_API_KEY
-    model: str = "gpt-4o",
-    base_url: str = None,  # For Azure/proxies
+    model: str = "gpt-6.2-sol",
+    base_url: str = None,  # any OpenAI-compatible server (Ollama, vLLM, proxies)
 )
 
 # Anthropic
 anthropic = providers.anthropic(
     api_key: str = None,  # Defaults to ANTHROPIC_API_KEY
     model: str = "claude-opus-5-5",
+    prompt_cache: bool | str = False,  # True / "5m" or "1h"; also per call
 )
 
 # Any model with an `llm` plugin (keys and default model come from llm's config)
@@ -444,6 +464,16 @@ async for chunk in provider.stream(
 
 # Cache repeated calls (MemoryCache, SQLiteCache)
 provider = provider.cached(cache: Cache, ttl: float = None)
+```
+
+## Development
+
+```bash
+pip install -e ".[dev,all]"
+python -m ruff check . && python -m mypy src && python -m pytest
+
+pip install -e ".[docs]"   # Python 3.11+
+zensical serve             # docs preview at http://localhost:8000
 ```
 
 ## License

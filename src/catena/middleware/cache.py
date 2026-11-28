@@ -9,11 +9,11 @@ import sqlite3
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import wraps
 from typing import Any, TypeVar
 
-from catena.models import Message, Response, Usage
+from catena.models import Message, Response
 from catena.tools import Tool
 
 T = TypeVar("T")
@@ -51,11 +51,7 @@ def _free_copy(response: Response) -> Response:
     return Response(
         content=response.content,
         model=response.model,
-        usage=Usage(
-            input_tokens=response.usage.input_tokens,
-            output_tokens=response.usage.output_tokens,
-            cost_usd=0.0,
-        ),
+        usage=replace(response.usage, cost_usd=0.0),
         metadata=response.metadata.copy(),
         tool_calls=list(response.tool_calls),
     )

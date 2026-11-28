@@ -25,21 +25,34 @@ def __getattr__(name: str) -> Any:
 
 
 def openai(**kwargs: Any) -> Provider:
-    """Create an OpenAI provider."""
+    """Create an OpenAI provider (or one for any OpenAI-compatible server).
+
+    Keyword arguments go to `OpenAIProvider`: `api_key` (default:
+    `OPENAI_API_KEY`), `model` (default `gpt-6.2-sol`) and `base_url`.
+    """
     from catena.providers._openai import OpenAIProvider
 
     return OpenAIProvider(**kwargs)
 
 
 def anthropic(**kwargs: Any) -> Provider:
-    """Create an Anthropic provider."""
+    """Create an Anthropic provider.
+
+    Keyword arguments go to `AnthropicProvider`: `api_key` (default:
+    `ANTHROPIC_API_KEY`), `model` (default `claude-opus-5-5`) and
+    `prompt_cache` (False, True / "5m", or "1h").
+    """
     from catena.providers._anthropic import AnthropicProvider
 
     return AnthropicProvider(**kwargs)
 
 
 def llm(model: str | None = None, **kwargs: Any) -> Provider:
-    """Create a provider for any model the `llm` library can reach."""
+    """Create a provider for any model the `llm` library can reach.
+
+    `model` is any id from `llm models` (default: your `llm models default`);
+    `key` overrides the key from llm's key store. Needs Python 3.11+.
+    """
     from catena.providers._llm import LLMProvider
 
     return LLMProvider(model, **kwargs)

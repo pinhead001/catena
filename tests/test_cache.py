@@ -303,3 +303,15 @@ def test_response_round_trips_through_a_dict():
     )
 
     assert Response.from_dict(response.to_dict()) == response
+
+
+@pytest.mark.asyncio
+async def test_cache_hit_keeps_cache_token_counts_and_costs_nothing():
+    cache = MemoryCache()
+    usage = Usage(input_tokens=10, output_tokens=5, cost_usd=0.01, cache_read_tokens=8)
+    await cache.set("k", Response(content="x", usage=usage))
+
+    hit = await cache.get("k")
+
+    assert hit.usage.cost_usd == 0
+    assert hit.usage.cache_read_tokens == 8
