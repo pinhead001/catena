@@ -315,3 +315,26 @@ async def test_cache_hit_keeps_cache_token_counts_and_costs_nothing():
 
     assert hit.usage.cost_usd == 0
     assert hit.usage.cache_read_tokens == 8
+
+
+@pytest.mark.asyncio
+async def test_changing_a_response_does_not_change_what_is_cached():
+    class Replier(CountingProvider):
+        async def complete(self, messages, **kwargs):  # type: ignore[no-untyped-def]
+            self.calls += 1
+            call = ToolCall(id="t", name="lookup", arguments={"q": "original"})
+            return Response(content="original", tool_calls=[call])
+
+    provider = Replier()
+    cached = MemoryCache().wrap(provider.complete)
+
+    first = await cached([Message.user("hi")])
+    first.content = "changed by the caller"
+    first.tool_calls[0].arguments["q"] = "changed"
+    hit = await cached([Message.user("hi")])
+    hit.tool_calls[0].arguments["q"] = "changed again"
+    again = await cached([Message.user("hi")])
+
+    assert provider.calls == 1
+    assert (hit.content, again.content) == ("original", "original")
+    assert again.tool_calls[0].arguments == {"q": "original"}

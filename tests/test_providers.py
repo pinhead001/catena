@@ -92,7 +92,9 @@ async def test_openai_complete_parses_tool_calls(monkeypatch):
         tool_calls=[_FakeToolCall("call_1", "get_weather", '{"city": "NYC"}')],
     )
     fake_client = SimpleNamespace(
-        chat=SimpleNamespace(completions=SimpleNamespace(create=AsyncMock(return_value=fake_response)))
+        chat=SimpleNamespace(
+            completions=SimpleNamespace(create=AsyncMock(return_value=fake_response))
+        )
     )
     monkeypatch.setattr(openai_module, "AsyncOpenAI", lambda **kwargs: fake_client)
 
@@ -146,7 +148,9 @@ async def test_openai_stream_yields_deltas_and_usage(monkeypatch):
     ]
     fake_stream = _FakeAsyncStream(chunks)
     fake_client = SimpleNamespace(
-        chat=SimpleNamespace(completions=SimpleNamespace(create=AsyncMock(return_value=fake_stream)))
+        chat=SimpleNamespace(
+            completions=SimpleNamespace(create=AsyncMock(return_value=fake_stream))
+        )
     )
     monkeypatch.setattr(openai_module, "AsyncOpenAI", lambda **kwargs: fake_client)
 
@@ -743,9 +747,7 @@ def _anthropic_message(**usage) -> object:
 
 
 def _capture_anthropic(monkeypatch, message=None) -> AsyncMock:
-    create = AsyncMock(
-        return_value=message or _anthropic_message(input_tokens=1, output_tokens=1)
-    )
+    create = AsyncMock(return_value=message or _anthropic_message(input_tokens=1, output_tokens=1))
     fake_client = SimpleNamespace(messages=SimpleNamespace(create=create))
     monkeypatch.setattr(anthropic_module, "AsyncAnthropic", lambda **kwargs: fake_client)
     return create
@@ -928,3 +930,57 @@ async def test_anthropic_tool_loop_requests_share_a_cacheable_prefix(monkeypatch
     # And each request marks its own last turn for the next one to reread.
     for call in create.call_args_list:
         assert call.kwargs["messages"][-1]["content"][-1]["cache_control"] == {"type": "ephemeral"}
+
+
+@pytest.mark.asyncio
+async def test_anthropic_skips_empty_assistant_turns(monkeypatch):
+    create = _capture_anthropic(monkeypatch)
+    history = [Message.user("q"), Message.assistant(""), Message.user("again?")]
+
+    await AnthropicProvider(api_key="test").complete(history)
+
+    sent = create.call_args.kwargs["messages"]
+    _validated_anthropic_request(create.call_args.kwargs)
+    assert sent == [
+        {"role": "user", "content": "q"},
+        {"role": "user", "content": "again?"},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_anthropic_without_a_user_message_raises_instead_of_inventing_one(monkeypatch):
+    create = _capture_anthropic(monkeypatch)
+
+    with pytest.raises(ValueError, match="at least one user message"):
+        await AnthropicProvider(api_key="test").complete([Message.system("Only a system prompt")])
+
+    create.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_openai_refusal_is_kept_in_metadata(monkeypatch):
+    from openai.types.chat import ChatCompletion
+
+    refusal = ChatCompletion.model_validate(
+        {
+            "id": "chatcmpl-1",
+            "object": "chat.completion",
+            "created": 0,
+            "model": "gpt-6.2-sol",
+            "choices": [
+                {
+                    "index": 0,
+                    "finish_reason": "stop",
+                    "message": {"role": "assistant", "content": None, "refusal": "I can't help."},
+                }
+            ],
+        }
+    )
+    create = AsyncMock(return_value=refusal)
+    fake_client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    monkeypatch.setattr(openai_module, "AsyncOpenAI", lambda **kw: fake_client)
+
+    response = await OpenAIProvider(api_key="test").complete([Message.user("hi")])
+
+    assert response.content == ""
+    assert response.metadata["refusal"] == "I can't help."

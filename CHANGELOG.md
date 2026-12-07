@@ -47,6 +47,35 @@
 - `Usage.input_tokens` from the Anthropic provider now counts the whole prompt,
   cached parts included (Anthropic reports only the uncached remainder).
 - `PRICING` values are `ModelPrice` objects instead of `(input, output)` tuples.
+- `@chain.step()` returns the function unchanged (it used to replace a plain
+  function with a coroutine wrapper). Steps now reject `timeout <= 0` and a
+  negative `retry_delay`.
+- Tool errors sent back to the model name the exception type
+  (`Error: KeyError: 'x'` instead of `Error: 'x'`).
+- The Anthropic provider raises `ValueError` when there is no user message,
+  instead of sending an invented "Hello".
+
+### Fixed
+
+- `@chain.step()` used `asyncio.iscoroutinefunction`, which is deprecated in
+  Python 3.14 and removed in 3.16, where every chain would have broken. Steps
+  are now detected by what they return, so `functools.partial` and callable
+  objects work as async steps too.
+- `MemoryCache` stored the response it returned, so a caller changing that
+  response (or its tool-call arguments) changed what later hits returned.
+- An assistant turn with no text and no tool calls (a refusal, or a reply cut
+  off while thinking) was sent to Anthropic as empty content, which the API
+  rejects; such turns are now skipped.
+- Models missing from the price table cost $0 silently, which also meant
+  spending caps could never stop them; Catena now logs a warning once per
+  model. Added prices for Claude Opus 4.5 and Sonnet 4.5.
+- Cost could count negative uncached tokens if a provider reported more
+  cached tokens than prompt tokens.
+- OpenAI refusals were dropped; they are now in `response.metadata["refusal"]`.
+- A tool whose normal output started with "Error: " was traced as failed.
+- CI and release workflows used GitHub Actions versions on the deprecated
+  Node.js 20 runtime; CI now also tests Python 3.14.
+
 
 ## 0.4.0
 

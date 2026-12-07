@@ -377,9 +377,7 @@ async def test_errors_that_used_their_own_budget_are_not_retried():
 async def test_retry_on_overrides_the_default_policy():
     assert await _attempts_for(_HttpError(401), retry_on=lambda error: True) == 3
     assert await _attempts_for(RuntimeError("bug"), retry_on=lambda error: False) == 1
-    assert (
-        await _attempts_for(ValueError("bad"), retry_on=lambda e: isinstance(e, ValueError)) == 3
-    )
+    assert await _attempts_for(ValueError("bad"), retry_on=lambda e: isinstance(e, ValueError)) == 3
 
 
 @pytest.mark.asyncio
@@ -404,3 +402,55 @@ async def test_a_steps_own_timeout_error_is_not_reworded():
 
     with pytest.raises(TimeoutError, match="upstream took too long"):
         await chain.run()
+
+
+def test_chain_step_returns_the_function_unchanged():
+    chain = Chain()
+
+    def plain(ctx: Context) -> Context:
+        ctx.set("ran", True)
+        return ctx
+
+    decorated = chain.step()(plain)
+
+    assert decorated is plain
+    assert plain(Context()).get("ran") is True  # still a plain function, not a coroutine
+
+
+@pytest.mark.asyncio
+async def test_async_partials_and_callable_objects_work_as_steps():
+    import functools
+    import warnings
+
+    async def tag(ctx: Context, label: str) -> Context:
+        ctx.set(label, True)
+        return ctx
+
+    class Counter:
+        async def __call__(self, ctx: Context) -> Context:
+            ctx.set("count", ctx.get("count", 0) + 1)
+            return ctx
+
+    chain = Chain()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # no deprecated asyncio helpers (removed in 3.16)
+        chain.step(name="tag")(functools.partial(tag, label="tagged"))
+        chain.step(name="count")(Counter())
+
+    result = await chain.run()
+
+    assert result.get("tagged") is True
+    assert result.get("count") == 1
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ({"timeout": 0}, "timeout"),
+        ({"timeout": -1}, "timeout"),
+        ({"retry_delay": -1}, "retry_delay"),
+    ],
+)
+def test_step_options_are_validated(options, message):
+    with pytest.raises(ValueError, match=message):
+        Chain().step(**options)(lambda ctx: ctx)

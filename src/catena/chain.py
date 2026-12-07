@@ -26,6 +26,24 @@ ObserverT = TypeVar("ObserverT", bound="Observer")
 # Step function types
 StepFunc = Callable[[Context], Awaitable[Context]]
 SyncStepFunc = Callable[[Context], Context]
+F = TypeVar("F", bound=Callable[[Context], Any])
+
+
+def _as_async(func: Callable[[Context], Any]) -> StepFunc:
+    """An async version of a step, whether it is async or a plain function.
+
+    Decided by what a call returns rather than by inspecting the function, so
+    partials, callable objects and decorated functions work too.
+    """
+
+    @functools.wraps(func)
+    async def run(ctx: Context) -> Context:
+        result = func(ctx)
+        if inspect.isawaitable(result):
+            result = await result
+        return result  # type: ignore[no-any-return]
+
+    return run
 
 
 def should_retry(error: Exception) -> bool:
@@ -58,6 +76,10 @@ class StepConfig:
     def __post_init__(self) -> None:
         if self.retries < 0:
             raise ValueError(f"retries must be >= 0, got {self.retries}")
+        if self.retry_delay < 0:
+            raise ValueError(f"retry_delay must be >= 0, got {self.retry_delay}")
+        if self.timeout is not None and self.timeout <= 0:
+            raise ValueError(f"timeout must be > 0 seconds or None, got {self.timeout}")
 
 
 @dataclass
@@ -76,7 +98,7 @@ class Step:
             # (a message it added before the call failed) don't leak into the next.
             attempt_ctx = ctx.clone()
             try:
-                if self.config.timeout:
+                if self.config.timeout is not None:
                     return await asyncio.wait_for(
                         self.func(attempt_ctx),
                         timeout=self.config.timeout,
@@ -84,7 +106,7 @@ class Step:
                 return await self.func(attempt_ctx)
             except Exception as e:
                 last_error: Exception = e
-                if isinstance(e, asyncio.TimeoutError) and self.config.timeout:
+                if isinstance(e, asyncio.TimeoutError) and self.config.timeout is not None:
                     last_error = TimeoutError(
                         f"Step '{self.config.name}' timed out after {self.config.timeout}s"
                     )
@@ -136,39 +158,27 @@ class Chain:
         retry_delay: float = 1.0,
         timeout: float | None = None,
         retry_on: Callable[[Exception], bool] = should_retry,
-    ) -> Callable[[StepFunc | SyncStepFunc], StepFunc]:
+    ) -> Callable[[F], F]:
         """Decorator to register a step in the chain.
 
-        `retries` is how many times to try again after a failure, with
-        exponential backoff starting at `retry_delay` seconds; 0 runs the step once.
-        `retry_on` decides whether an error is worth another try; by default
-        everything is, except errors a retry cannot fix (see `should_retry`).
+        The step can be an async or a plain function; the decorator returns it
+        unchanged. `retries` is how many times to try again after a failure,
+        with exponential backoff starting at `retry_delay` seconds; 0 runs the
+        step once. `retry_on` decides whether an error is worth another try; by
+        default everything is, except errors a retry cannot fix (see
+        `should_retry`).
         """
 
-        def decorator(func: StepFunc | SyncStepFunc) -> StepFunc:
-            step_name = name or func.__name__
-
-            # Wrap sync functions
-            if not asyncio.iscoroutinefunction(func):
-                sync_func = func
-
-                @functools.wraps(sync_func)
-                async def async_wrapper(ctx: Context) -> Context:
-                    return sync_func(ctx)  # type: ignore
-
-                wrapped = async_wrapper
-            else:
-                wrapped = func  # type: ignore
-
+        def decorator(func: F) -> F:
             config = StepConfig(
-                name=step_name,
+                name=name or func.__name__,
                 retries=retries,
                 retry_delay=retry_delay,
                 timeout=timeout,
                 retry_on=retry_on,
             )
-            self.steps.append(Step(func=wrapped, config=config))
-            return wrapped
+            self.steps.append(Step(func=_as_async(func), config=config))
+            return func
 
         return decorator
 
@@ -222,7 +232,7 @@ class Chain:
         """Emit an event to all registered hooks."""
         for hook in self._hooks.get(event, []):
             result = hook(*args, **kwargs)
-            if asyncio.iscoroutine(result):
+            if inspect.isawaitable(result):
                 await result
 
     async def run(
@@ -355,11 +365,7 @@ def step(
     """Make a function a reusable step; add it to chains with `chain.add_step()`."""
 
     def decorator(f: StepFunc) -> StepFunc:
-        @functools.wraps(f)
-        async def wrapper(ctx: Context) -> Context:
-            result = f(ctx)
-            return await result if inspect.isawaitable(result) else result  # sync steps too
-
+        wrapper = _as_async(f)
         wrapper._step_config = StepConfig(  # type: ignore
             name=name or f.__name__,
             retries=retries,

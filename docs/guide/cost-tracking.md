@@ -40,7 +40,7 @@ Every model call through a Catena provider is checked against the budget before 
 - A call's cost is only known once it finishes, so a run can go over by the cost of one call; under `map_parallel`, by one call per run in flight.
 - Budgets nest: a call is charged to every enclosing budget, and whichever runs out first stops it.
 - Cache hits are free and are never refused.
-- Costs come from Catena's [price table](#how-cost-is-worked-out); a model that isn't in it costs $0 and is never stopped.
+- Costs come from Catena's [price table](#how-cost-is-worked-out); a model that isn't in it costs $0 and is never stopped. Catena logs a warning the first time it sees such a model; add its price with `set_price()`.
 
 Custom providers are metered too: subclass `Provider` and implement `complete()` and `stream()` as usual.
 

@@ -37,6 +37,9 @@ provider = providers.anthropic().cached(SQLiteCache(".catena-cache.db"))
 
 Pass `ttl=` to `cached()` for a different lifetime than the cache's default.
 
+!!! warning
+    `SQLiteCache` stores prompts and replies in plain text. Keep the file out of version control (add it to `.gitignore`) and away from shared directories if your prompts contain anything sensitive.
+
 ## Prompt caching
 
 Each step of a chain, each turn of a tool loop and each structured-output retry sends the whole conversation again. With prompt caching, the provider rereads the part it has already seen from its cache instead of processing it again, at a fraction of the input price.

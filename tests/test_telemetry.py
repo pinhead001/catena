@@ -209,3 +209,17 @@ def test_prompts_and_replies_are_never_recorded():
     source = inspect.getsource(telemetry)
     assert "gen_ai.input.messages" not in source
     assert "gen_ai.output.messages" not in source
+
+
+@pytest.mark.asyncio
+async def test_tool_returning_text_that_starts_with_error_is_not_a_failure(spans):
+    from catena.tools import run_tool_calls
+
+    @tool
+    def report() -> str:
+        """Returns a report."""
+        return "Error: none found, all systems normal"
+
+    await run_tool_calls([report], [ToolCall(id="c1", name="report")])
+
+    assert _by_name(spans)["execute_tool report"].status.status_code == StatusCode.UNSET

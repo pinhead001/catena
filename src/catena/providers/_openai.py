@@ -130,11 +130,14 @@ def _to_response(completion: Any, model_name: str, long_retention: bool) -> Resp
         for tc in (message.tool_calls or [])
         if tc.type == "function"
     ]
+    metadata: dict[str, Any] = {"finish_reason": completion.choices[0].finish_reason}
+    if getattr(message, "refusal", None):
+        metadata["refusal"] = message.refusal  # the model declined; content is empty
     return Response(
         content=message.content or "",
         model=model_name,
         usage=_usage(completion.usage, model_name, long_retention),
-        metadata={"finish_reason": completion.choices[0].finish_reason},
+        metadata=metadata,
         tool_calls=tool_calls,
     )
 

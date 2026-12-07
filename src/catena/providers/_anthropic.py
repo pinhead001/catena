@@ -35,6 +35,10 @@ def _split_system_and_messages(
                 previous["content"].append(result)
             else:
                 chat_messages.append({"role": "user", "content": [result]})
+        elif role == "assistant" and not msg.content and not msg.tool_calls:
+            # A reply with no text (a refusal, or output cut off while thinking):
+            # the API rejects empty turns, and there is nothing in it to send.
+            continue
         elif role == "assistant" and msg.tool_calls:
             blocks: list[dict[str, Any]] = (
                 [{"type": "text", "text": msg.content}] if msg.content else []
@@ -50,9 +54,8 @@ def _split_system_and_messages(
     if system:
         system_parts.append(system)
 
-    # Anthropic requires at least one message
     if not chat_messages:
-        chat_messages = [{"role": "user", "content": "Hello"}]
+        raise ValueError("Anthropic needs at least one user message besides the system prompt")
 
     return "\n\n".join(system_parts) or None, chat_messages
 

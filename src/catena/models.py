@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from typing import Any
+
+logger = logging.getLogger("catena")
 
 
 class Role(str, Enum):
@@ -255,9 +258,11 @@ PRICING: dict[str, ModelPrice] = {
     "claude-opus-4-8": _claude(5.00, 25.00),
     "claude-opus-4-7": _claude(5.00, 25.00),
     "claude-opus-4-6": _claude(5.00, 25.00),
+    "claude-opus-4-5": _claude(5.00, 25.00),
     "claude-sonnet-5-5": _claude(2.00, 10.00, cached=0.10),
     "claude-sonnet-5": _claude(2.00, 10.00),
     "claude-sonnet-4-6": _claude(3.00, 15.00),
+    "claude-sonnet-4-5": _claude(3.00, 15.00),
     "claude-haiku-5-5": ModelPrice(0.10, 0.50, 0.01, None, 100_000, 0.50, 2.50),
     "claude-haiku-4-5": _claude(1.00, 5.00),
     "claude-3-opus": _claude(15.00, 75.00),
@@ -290,6 +295,21 @@ def set_price(
     )
 
 
+_unpriced_warned: set[str] = set()
+
+
+def _warn_unpriced(model: str) -> None:
+    """Say once per model that its cost is tracked as $0 (spending caps can't stop it)."""
+    if not model or model in _unpriced_warned:
+        return
+    _unpriced_warned.add(model)
+    logger.warning(
+        "No price known for model %r: its cost is tracked as $0, and spending caps "
+        "will not stop it. Add one with catena.models.set_price().",
+        model,
+    )
+
+
 def price_for(model: str) -> ModelPrice | None:
     """The price of a model id, or None if it is not in `PRICING`."""
     model_key = model.lower()
@@ -318,6 +338,7 @@ def calculate_cost(
     """
     price = price_for(model)
     if price is None:
+        _warn_unpriced(model)
         return 0.0
 
     input_price, output_price = price.input, price.output
@@ -331,7 +352,8 @@ def calculate_cost(
     long_write_price = price.input * 2 * scale
 
     short_writes = cache_write_tokens - cache_write_long_tokens
-    uncached = input_tokens - cache_read_tokens - cache_write_tokens
+    # Never negative, whatever a provider reports.
+    uncached = max(input_tokens - cache_read_tokens - cache_write_tokens, 0)
     dollars = (
         uncached * input_price
         + cache_read_tokens * cached_price

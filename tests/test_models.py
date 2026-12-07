@@ -219,3 +219,28 @@ def test_usage_arithmetic_carries_cache_counts():
     assert (a + b).cache_read_tokens == 70
     assert (a - b).cache_write_tokens == 15
     assert Response.from_dict(Response(content="x", usage=a).to_dict()).usage == a
+
+
+def test_claude_4_5_models_are_priced():
+    assert calculate_cost("claude-opus-4-5-20251101", 1_000_000, 0) == 5.0
+    assert calculate_cost("claude-sonnet-4-5", 1_000_000, 0) == 3.0
+
+
+def test_unpriced_model_warns_once(caplog):
+    from catena import models
+
+    models._unpriced_warned.discard("mystery-model-x")
+    with caplog.at_level("WARNING", logger="catena"):
+        calculate_cost("mystery-model-x", 10, 10)
+        calculate_cost("mystery-model-x", 10, 10)
+
+    warnings = [r for r in caplog.records if "mystery-model-x" in r.getMessage()]
+    assert len(warnings) == 1
+    assert "spending caps" in warnings[0].getMessage()
+
+
+def test_cost_never_counts_negative_uncached_tokens():
+    # A provider reporting more cached tokens than prompt tokens costs no less than the cache.
+    cost = calculate_cost("gpt-6.2-sol", 1_000, 0, cache_read_tokens=900, cache_write_tokens=500)
+
+    assert cost == pytest.approx((900 * 0.10 + 500 * 2.50) / 1e6)
