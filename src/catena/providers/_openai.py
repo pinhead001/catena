@@ -138,6 +138,8 @@ class OpenAIProvider(Provider):
         ```
     """
 
+    provider_name = "openai"  # gen_ai.provider.name in traces
+
     def __init__(
         self,
         api_key: str | None = None,

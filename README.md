@@ -33,7 +33,7 @@ print(f"Cost: ${result.usage.cost_usd:.4f}")
 - **Retries** - Built-in exponential backoff
 - **Parallel execution** - Process batches efficiently
 - **Composable** - Chain chains together with `>>`
-- **Observable** - Trace every step's time, tokens and cost
+- **Observable** - Trace every step's time, tokens and cost; export to OpenTelemetry
 - **Tools** - Turn a function into a tool; one call runs the whole tool loop
 - **Structured output** - Typed responses validated against a Pydantic model
 - **Any model** - OpenAI, Anthropic, or anything with an `llm` plugin
@@ -48,6 +48,7 @@ pip install "catena-ai[openai]"
 pip install "catena-ai[anthropic]"
 pip install "catena-ai[structured]"  # Pydantic, for structured output
 pip install "catena-ai[llm]"         # any model with an `llm` plugin (Python 3.11+)
+pip install "catena-ai[otel]"        # OpenTelemetry tracing
 pip install "catena-ai[all]"
 ```
 
@@ -227,6 +228,14 @@ traces.to_dict()
 #   "total_tokens": 150, "total_cost_usd": 0.0003,
 #   "steps": [{"name": "step1", "duration_ms": 233.9, "success": True,
 #              "error": None, "tokens": 150, "cost_usd": 0.0003}]}]
+```
+
+Or send every run, step, model call and tool call to any OpenTelemetry backend, with GenAI-standard attributes for model, tokens and cost:
+
+```python
+from catena import telemetry
+
+telemetry.instrument()  # after setting up the OpenTelemetry SDK and an exporter
 ```
 
 For one-off callbacks, hook an event directly:

@@ -4,6 +4,11 @@
 
 ### Added
 
+- **OpenTelemetry tracing**: `catena.telemetry.instrument()` records a span
+  per chain run, step, model call and tool call, with GenAI semantic
+  convention attributes (model, provider, tokens, cache tokens, finish
+  reason) plus `catena.cost_usd`. Prompts and replies are never recorded.
+  Install with `pip install "catena-ai[otel]"`.
 - **Spending caps**: `chain.run(..., max_cost_usd=)`, `run_tools(...,
   max_cost_usd=)`, `map_parallel(..., max_cost_usd=)` (shared by all runs) and
   `with budget(...)`. Every model call is checked against the budgets in force

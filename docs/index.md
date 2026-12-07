@@ -30,7 +30,7 @@ print(f"${result.usage.cost_usd:.4f}")
 - **[Structured output](guide/structured-output.md)**: typed results validated against a Pydantic model, with automatic retries.
 - **[Caching](guide/caching.md)**: skip repeated calls entirely, and reread long prompts at a fraction of the price.
 - **[Cost tracking](guide/cost-tracking.md)**: tokens and dollars on every response, totalled across a chain, with spending caps.
-- **[Observability](guide/observability.md)**: per-step time, tokens and cost for every run.
+- **[Observability](guide/observability.md)**: per-step time, tokens and cost for every run, and OpenTelemetry export.
 - **[Parallel runs](guide/parallel.md)**: map a chain over many inputs with a concurrency limit.
 
 </div>

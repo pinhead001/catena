@@ -9,6 +9,7 @@ pip install "catena-ai[openai]"
 pip install "catena-ai[anthropic]"
 pip install "catena-ai[llm]"          # any model with an llm plugin (Python 3.11+)
 pip install "catena-ai[structured]"   # Pydantic, for structured output
+pip install "catena-ai[otel]"         # OpenTelemetry tracing
 pip install "catena-ai[all]"
 ```
 

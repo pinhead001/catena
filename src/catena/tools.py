@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal, Union, get_args, get_origin, get_type_hints
 
+from catena import telemetry
 from catena.models import Message, Response, Usage
 
 _JSON_TYPE_MAP: dict[Any, str] = {
@@ -342,6 +343,20 @@ async def run_tool_calls(tools: list[Tool], tool_calls: list[Any]) -> list[Any]:
     by_name = {t.name: t for t in tools}
 
     async def run_one(call: Any) -> tuple[str, str]:
+        attributes = {
+            telemetry.OPERATION: "execute_tool",
+            telemetry.TOOL_NAME: call.name,
+            telemetry.TOOL_CALL_ID: call.id,
+        }
+        with telemetry.span(f"execute_tool {call.name}", attributes) as span:
+            tool_call_id, content = await run_unobserved(call)
+            if span is not None and content.startswith("Error: "):
+                from opentelemetry.trace import Status, StatusCode
+
+                span.set_status(Status(StatusCode.ERROR, content.removeprefix("Error: ")))
+            return tool_call_id, content
+
+    async def run_unobserved(call: Any) -> tuple[str, str]:
         matched = by_name.get(call.name)
         if matched is None:
             return call.id, f"Error: unknown tool '{call.name}'"

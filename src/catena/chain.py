@@ -12,6 +12,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, TypeVar, overload
 
+from catena import telemetry
 from catena.budget import BudgetExceededError, budget
 from catena.context import Context
 from catena.models import Message
@@ -255,14 +256,22 @@ class Chain:
 
         for observer in self._observers:
             observer.on_chain_start(self.name, ctx)
+        start_usage = ctx.usage
+        attributes = {telemetry.OPERATION: "invoke_workflow", telemetry.WORKFLOW_NAME: self.name}
         try:
-            with budget(max_cost_usd) if max_cost_usd is not None else nullcontext():
-                for step in self.steps:
-                    try:
-                        ctx = await self._run_step(step, ctx)
-                    except BudgetExceededError as e:
-                        e.context = e.context or ctx
-                        raise
+            with (
+                telemetry.span(f"invoke_workflow {self.name}", attributes) as span,
+                budget(max_cost_usd) if max_cost_usd is not None else nullcontext(),
+            ):
+                try:
+                    for step in self.steps:
+                        try:
+                            ctx = await self._run_step(step, ctx)
+                        except BudgetExceededError as e:
+                            e.context = e.context or ctx
+                            raise
+                finally:
+                    telemetry.set_usage(span, ctx.usage - start_usage)
         finally:
             # Also after a failure, with the context as the last good step left it.
             for observer in self._observers:
@@ -278,7 +287,10 @@ class Chain:
         start = time.perf_counter()
 
         try:
-            result = await step.execute(ctx)
+            with telemetry.span(f"step {name}", {telemetry.STEP_NAME: name}) as span:
+                result = await step.execute(ctx)
+                if isinstance(result, Context):
+                    telemetry.set_usage(span, result.usage - ctx.usage)
         except Exception as e:
             await self._emit("on_error", name, e, ctx)
             for observer in self._observers:

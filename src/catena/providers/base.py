@@ -10,6 +10,7 @@ from contextlib import nullcontext
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, TypeVar
 
+from catena import telemetry
 from catena.budget import BudgetExceededError, budget, charge_budgets, check_budgets
 from catena.models import Message, Response, StreamChunk, Usage
 from catena.structured import (
@@ -41,9 +42,12 @@ def _metered_complete(
         if _metering.get():
             return await complete(self, messages, **kwargs)
         check_budgets()
+        attributes = telemetry.model_call_attributes(self, kwargs, stream=False)
         token = _metering.set(True)
         try:
-            response = await complete(self, messages, **kwargs)
+            with telemetry.span(f"chat {attributes[telemetry.REQUEST_MODEL]}", attributes) as span:
+                response = await complete(self, messages, **kwargs)
+                telemetry.record_response(span, response)
         finally:
             _metering.reset(token)
         charge_budgets(response.usage.cost_usd)
@@ -62,13 +66,28 @@ def _metered_stream(
         self: Provider, messages: list[Message], **kwargs: Any
     ) -> AsyncIterator[StreamChunk]:
         check_budgets()
-        async for chunk in stream(self, messages, **kwargs):
-            # A stream that wraps another passes the same final chunk through:
-            # charge it once.
-            if chunk.done and chunk.usage and not chunk.__dict__.get("_catena_charged"):
-                chunk.__dict__["_catena_charged"] = True
-                charge_budgets(chunk.usage.cost_usd)
-            yield chunk
+        attributes = telemetry.model_call_attributes(self, kwargs, stream=True)
+        span = telemetry.start_span(f"chat {attributes[telemetry.REQUEST_MODEL]}", attributes)
+        error: BaseException | None = None
+        try:
+            async for chunk in stream(self, messages, **kwargs):
+                # A stream that wraps another passes the same final chunk through:
+                # charge it once.
+                if chunk.done and chunk.usage and not chunk.__dict__.get("_catena_charged"):
+                    chunk.__dict__["_catena_charged"] = True
+                    charge_budgets(chunk.usage.cost_usd)
+                    if chunk.response is not None:
+                        telemetry.record_response(span, chunk.response)
+                    else:
+                        telemetry.set_usage(span, chunk.usage)
+                yield chunk
+        except GeneratorExit:
+            raise  # the caller stopped reading early: not a failure
+        except BaseException as e:
+            error = e
+            raise
+        finally:
+            telemetry.end_span(span, error)
 
     return metered
 

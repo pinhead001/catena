@@ -43,6 +43,47 @@ traces.to_dict()
 
 Runs that overlap, such as under [`map_parallel`](parallel.md), each get their own trace. A trace's total covers only what that run added, even when it continues an earlier context.
 
+## OpenTelemetry
+
+Send traces to any OpenTelemetry backend (Honeycomb, Datadog, Grafana Tempo, Jaeger, Langfuse, ...). Install the extra, set up the OpenTelemetry SDK with your exporter as usual, then turn on Catena's spans once at startup:
+
+```bash
+pip install "catena-ai[otel]" opentelemetry-sdk opentelemetry-exporter-otlp
+```
+
+```python
+from opentelemetry import trace
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+from catena import telemetry
+
+tracer_provider = TracerProvider()
+tracer_provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
+trace.set_tracer_provider(tracer_provider)
+
+telemetry.instrument()  # or telemetry.instrument(tracer_provider)
+```
+
+Every chain run then produces a tree of spans:
+
+```text
+invoke_workflow support          gen_ai.workflow.name, tokens, catena.cost_usd
+├── step answer                  catena.step.name, tokens, catena.cost_usd
+│   └── chat claude-opus-5-5     model, provider, tokens, cache tokens, cost, finish reason
+└── step research
+    ├── chat claude-opus-5-5
+    ├── execute_tool search      gen_ai.tool.name, gen_ai.tool.call.id
+    └── chat claude-opus-5-5
+```
+
+- Attributes follow the OpenTelemetry [GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/) (`gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.cache_read.input_tokens`, ...), so GenAI-aware backends understand them; `catena.cost_usd` adds the cost.
+- Model calls made outside a chain get their own `chat` spans too.
+- Failed steps, calls and tools are marked as errors, with the exception recorded.
+- Prompts and replies are never recorded, so traces don't carry user data.
+- `telemetry.uninstrument()` turns it off.
+
 ## Your own observer
 
 Subclass [`Observer`](../reference/observe.md#catena.middleware.observe.Observer) to send runs to your own logging or metrics:

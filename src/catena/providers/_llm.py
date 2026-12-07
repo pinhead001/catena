@@ -38,6 +38,8 @@ class LLMProvider(Provider):
         ```
     """
 
+    provider_name = "llm"  # gen_ai.provider.name in traces
+
     def __init__(self, model: str | None = None, key: str | None = None) -> None:
         try:
             import llm

@@ -1,6 +1,6 @@
 """Catena - Lightweight AI agent orchestration."""
 
-from catena import providers
+from catena import providers, telemetry
 from catena.budget import Budget, BudgetExceededError, budget
 from catena.chain import Chain, step
 from catena.context import Context
@@ -30,4 +30,5 @@ __all__ = [
     "ToolRun",
     "tool",
     "providers",
+    "telemetry",
 ]

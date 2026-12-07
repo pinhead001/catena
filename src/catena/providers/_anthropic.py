@@ -199,6 +199,8 @@ class AnthropicProvider(Provider):
         ```
     """
 
+    provider_name = "anthropic"  # gen_ai.provider.name in traces
+
     def __init__(
         self,
         api_key: str | None = None,
