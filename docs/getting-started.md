@@ -19,6 +19,32 @@ Set the API key for your provider:
 export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY
 ```
 
+## Check your setup
+
+One command runs every feature against the real API with your key: a plain call, a two-step chain, a tool loop, structured output, streaming, prompt caching and cost tracking.
+
+```bash
+python -m catena.smoke                        # every provider with a key set
+python -m catena.smoke --provider anthropic   # just one
+python -m catena.smoke --batch                # also a batch job (can take a while)
+```
+
+```text
+anthropic (claude-opus-5-5)
+  PASS  complete             $0.0012    1.4s  replied 'pong'
+  PASS  chain                $0.0031    3.2s  2 steps, 412 tokens, final 'PARIS'
+  PASS  tool loop            $0.0040    4.1s  2 model calls, answered 6912
+  PASS  structured output    $0.0028    2.6s  Acme Corp, 1200.5, 2026-10-01 in 1
+  PASS  streaming            $0.0011    1.1s  9 chunks, 48 output tokens
+  PASS  prompt caching       $0.0272    3.0s  second call reread 4870 cached tokens (first wrote 4870)
+  PASS  cost tracking                   0.0s  $0.0394 tracked across checks
+
+Total: $0.0394 (cap $1.00)
+All checks passed.
+```
+
+(The figures above are illustrative.) It runs under a spending cap (`--max-cost`, default $1.00), uses low effort on Claude models to keep costs down (`--effort`), and exits non-zero if anything failed. `--model` checks a model other than the default; `--provider llm --model <id>` checks any model the `llm` library reaches.
+
 ## Your first chain
 
 A chain is a list of steps. Each step is an async function that takes the [`Context`](reference/models.md#catena.context.Context), the conversation and data so far, and returns it.

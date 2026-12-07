@@ -4,6 +4,10 @@
 
 ### Added
 
+- **`python -m catena.smoke`**: checks a plain call, a chain, a tool loop,
+  structured output, streaming, prompt caching and cost tracking (and with
+  `--batch`, a batch job) against the real APIs with your keys, under a
+  spending cap, and prints PASS / WARN / FAIL with what each check cost.
 - **Batch processing**: `provider.complete_batch(requests, ...)` runs many
   requests through Anthropic's Message Batches or OpenAI's Batch API at half
   price, returning responses in order (with `BatchItemError` for requests that

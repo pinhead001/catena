@@ -52,6 +52,12 @@ pip install "catena-ai[otel]"        # OpenTelemetry tracing
 pip install "catena-ai[all]"
 ```
 
+Check everything works with your key (a few cents, capped at $1):
+
+```bash
+python -m catena.smoke
+```
+
 ## Quick Start
 
 ### Basic Chain
