@@ -25,6 +25,7 @@ nav = [
     { "Cost tracking" = "guide/cost-tracking.md" },
     { "Observability" = "guide/observability.md" },
     { "Parallel runs" = "guide/parallel.md" },
+    { "Batch processing" = "guide/batches.md" },
   ] },
   { "API reference" = [
     { "Chain and steps" = "reference/chain.md" },
@@ -37,6 +38,7 @@ nav = [
     { "Observers" = "reference/observe.md" },
     { "Telemetry" = "reference/telemetry.md" },
     { "Parallel" = "reference/parallel.md" },
+    { "Batch processing" = "reference/batch.md" },
   ] },
   { "Changelog" = "changelog.md" },
 ]

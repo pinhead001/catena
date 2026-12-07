@@ -29,7 +29,7 @@ response.usage      # tokens and cost
 
 Other keyword arguments go to the provider's API unchanged, such as `reasoning_effort` for OpenAI or `output_config` for Anthropic.
 
-Every provider also has [`stream()`](streaming.md), [`run_tools()`](tools.md), [`complete_structured()`](structured-output.md) and [`cached()`](caching.md).
+Every provider also has [`stream()`](streaming.md), [`run_tools()`](tools.md), [`complete_structured()`](structured-output.md) and [`cached()`](caching.md); OpenAI and Anthropic have [`complete_batch()`](batches.md) too.
 
 ## OpenAI
 

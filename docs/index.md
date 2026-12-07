@@ -32,6 +32,7 @@ print(f"${result.usage.cost_usd:.4f}")
 - **[Cost tracking](guide/cost-tracking.md)**: tokens and dollars on every response, totalled across a chain, with spending caps.
 - **[Observability](guide/observability.md)**: per-step time, tokens and cost for every run, and OpenTelemetry export.
 - **[Parallel runs](guide/parallel.md)**: map a chain over many inputs with a concurrency limit.
+- **[Batch processing](guide/batches.md)**: thousands of requests at half price, when answers can wait.
 
 </div>
 

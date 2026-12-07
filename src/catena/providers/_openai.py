@@ -7,6 +7,7 @@ import os
 from collections.abc import AsyncIterator
 from typing import Any
 
+from catena.batch import BATCH_DISCOUNT, BatchItemError, custom_id, in_order, index_of
 from catena.models import Message, Response, Role, StreamChunk, ToolCall, Usage, calculate_cost
 from catena.providers.base import Provider
 from catena.tools import Tool
@@ -25,9 +26,7 @@ def _parse_tool_call(id: str, name: str, raw_arguments: str | None) -> ToolCall:
     return ToolCall(id=id, name=name, arguments=arguments)
 
 
-def _to_openai_messages(
-    messages: list[Message], system: str | None = None
-) -> list[dict[str, Any]]:
+def _to_openai_messages(messages: list[Message], system: str | None = None) -> list[dict[str, Any]]:
     """Convert to Chat Completions messages, including tool calls and tool results.
 
     `system` becomes a system message placed after any that open the conversation.
@@ -123,6 +122,23 @@ def _tool_kwargs(tools: list[Tool] | None, tool_choice: str | None) -> dict[str,
     return request
 
 
+def _to_response(completion: Any, model_name: str, long_retention: bool) -> Response:
+    """Convert a chat completion to a Response."""
+    message = completion.choices[0].message
+    tool_calls = [
+        _parse_tool_call(tc.id, tc.function.name, tc.function.arguments)
+        for tc in (message.tool_calls or [])
+        if tc.type == "function"
+    ]
+    return Response(
+        content=message.content or "",
+        model=model_name,
+        usage=_usage(completion.usage, model_name, long_retention),
+        metadata={"finish_reason": completion.choices[0].finish_reason},
+        tool_calls=tool_calls,
+    )
+
+
 class OpenAIProvider(Provider):
     """OpenAI API provider, or any server with an OpenAI-compatible API (`base_url`).
 
@@ -160,6 +176,7 @@ class OpenAIProvider(Provider):
         )
         # OpenAI takes max_completion_tokens (max_tokens is deprecated and rejected
         # by reasoning models); compatible servers may know only max_tokens.
+        self._batch_retention: dict[str, bool] = {}  # batch id -> 24h cache retention
         server = base_url or os.environ.get("OPENAI_BASE_URL")
         is_openai = server is None or "api.openai.com" in server
         self._max_tokens_name = "max_completion_tokens" if is_openai else "max_tokens"
@@ -209,23 +226,8 @@ class OpenAIProvider(Provider):
             **kwargs,
         )
 
-        message = response.choices[0].message
-        content = message.content or ""
         long_retention = kwargs.get("prompt_cache_retention") == "24h"
-
-        tool_calls = [
-            _parse_tool_call(tc.id, tc.function.name, tc.function.arguments)
-            for tc in (message.tool_calls or [])
-            if tc.type == "function"
-        ]
-
-        return Response(
-            content=content,
-            model=model_name,
-            usage=_usage(response.usage, model_name, long_retention),
-            metadata={"finish_reason": response.choices[0].finish_reason},
-            tool_calls=tool_calls,
-        )
+        return _to_response(response, model_name, long_retention)
 
     async def stream(
         self,
@@ -293,6 +295,97 @@ class OpenAIProvider(Provider):
                 ],
             ),
         )
+
+    async def _submit_batch(self, requests: list[list[Message]], kwargs: dict[str, Any]) -> str:
+        """Upload the requests as a JSONL file and start a Batch on chat completions."""
+        options = dict(kwargs)
+        model_name = options.pop("model", None) or self.default_model
+        named = {
+            name: options.pop(name, None)
+            for name in ("system", "temperature", "max_tokens", "tools", "tool_choice")
+        }
+        lines = [
+            json.dumps(
+                {
+                    "custom_id": custom_id(index),
+                    "method": "POST",
+                    "url": "/v1/chat/completions",
+                    "body": {
+                        **self._request(
+                            model_name,
+                            messages,
+                            named["system"],
+                            named["temperature"],
+                            named["max_tokens"],
+                            named["tools"],
+                            named["tool_choice"],
+                        ),
+                        **options,
+                    },
+                }
+            )
+            for index, messages in enumerate(requests)
+        ]
+        upload = await self._client.files.create(
+            file=("catena-batch.jsonl", "\n".join(lines).encode()), purpose="batch"
+        )
+        batch = await self._client.batches.create(
+            input_file_id=upload.id,
+            endpoint="/v1/chat/completions",
+            completion_window="24h",
+            metadata={"created_by": "catena"},
+        )
+        self._batch_retention[batch.id] = options.get("prompt_cache_retention") == "24h"
+        return str(batch.id)
+
+    async def _batch_finished(self, batch_id: str) -> bool:
+        batch = await self._client.batches.retrieve(batch_id)
+        if batch.status == "failed":
+            reasons = (
+                "; ".join(e.message or "" for e in (batch.errors.data or []))
+                if (batch.errors)
+                else "no reason given"
+            )
+            raise RuntimeError(f"Batch {batch_id} failed: {reasons}")
+        return batch.status in ("completed", "expired", "cancelled")
+
+    async def _batch_results(self, batch_id: str) -> list[Response | BatchItemError]:
+        from openai.types.chat import ChatCompletion
+
+        batch = await self._client.batches.retrieve(batch_id)
+        long_retention = self._batch_retention.get(batch_id, False)
+        found: dict[int, Response | BatchItemError] = {}
+        for file_id in (batch.output_file_id, batch.error_file_id):
+            if not file_id:
+                continue
+            content = await self._client.files.content(file_id)
+            for line in content.text.splitlines():
+                if not line.strip():
+                    continue
+                item = json.loads(line)
+                index = index_of(item["custom_id"])
+                reply = item.get("response") or {}
+                if reply.get("status_code") == 200 and not item.get("error"):
+                    completion = ChatCompletion.model_validate(reply["body"])
+                    response = _to_response(completion, completion.model, long_retention)
+                    response.usage.cost_usd *= BATCH_DISCOUNT
+                    response.metadata["batch_id"] = batch_id
+                    found[index] = response
+                else:
+                    error = item.get("error") or (reply.get("body") or {}).get("error") or {}
+                    status = reply.get("status_code")
+                    found[index] = BatchItemError(
+                        index,
+                        "errored",
+                        error.get("message") or f"HTTP {status}",
+                        retryable=status is None or status in (408, 409, 429) or status >= 500,
+                    )
+        total = batch.request_counts.total if batch.request_counts else len(found)
+        kind = "expired" if batch.status == "expired" else "canceled"
+        for index in range(total):
+            if index not in found and batch.status != "completed":
+                found[index] = BatchItemError(index, kind, "the batch ended before it ran")
+        return in_order(found, total)
 
     async def __aexit__(self, *args: Any) -> None:
         await self._client.close()

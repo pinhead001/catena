@@ -4,6 +4,11 @@
 
 ### Added
 
+- **Batch processing**: `provider.complete_batch(requests, ...)` runs many
+  requests through Anthropic's Message Batches or OpenAI's Batch API at half
+  price, returning responses in order (with `BatchItemError` for requests that
+  failed) and batch-discounted cost. `submit_batch()` / `batch_results()` to
+  collect later.
 - **OpenTelemetry tracing**: `catena.telemetry.instrument()` records a span
   per chain run, step, model call and tool call, with GenAI semantic
   convention attributes (model, provider, tokens, cache tokens, finish

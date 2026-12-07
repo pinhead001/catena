@@ -6,6 +6,7 @@ import os
 from collections.abc import AsyncIterator
 from typing import Any, Literal
 
+from catena.batch import BATCH_DISCOUNT, BatchItemError, custom_id, in_order, index_of
 from catena.models import Message, Response, Role, StreamChunk, ToolCall, Usage, calculate_cost
 from catena.providers.base import Provider
 from catena.tools import Tool, tool_choice_instruction
@@ -297,6 +298,67 @@ class AnthropicProvider(Provider):
                 usage=final.usage,
                 response=final,
             )
+
+    async def _submit_batch(self, requests: list[list[Message]], kwargs: dict[str, Any]) -> str:
+        """Submit a Message Batch; each request is built exactly as complete() builds it."""
+        options = dict(kwargs)
+        model_name = options.pop("model", None) or self.default_model
+        named = {
+            name: options.pop(name, None)
+            for name in ("system", "temperature", "max_tokens", "tools", "tool_choice")
+        }
+        prompt_cache = options.pop("prompt_cache", None)
+        batch_requests: list[Any] = [
+            {
+                "custom_id": custom_id(index),
+                "params": {
+                    **self._request(
+                        model_name,
+                        messages,
+                        named["system"],
+                        named["temperature"],
+                        named["max_tokens"],
+                        named["tools"],
+                        named["tool_choice"],
+                        prompt_cache,
+                    ),
+                    **options,
+                },
+            }
+            for index, messages in enumerate(requests)
+        ]
+        batch = await self._client.messages.batches.create(requests=batch_requests)
+        return str(batch.id)
+
+    async def _batch_finished(self, batch_id: str) -> bool:
+        batch = await self._client.messages.batches.retrieve(batch_id)
+        return bool(batch.processing_status == "ended")
+
+    async def _batch_results(self, batch_id: str) -> list[Response | BatchItemError]:
+        counts = (await self._client.messages.batches.retrieve(batch_id)).request_counts
+        total = (
+            counts.processing + counts.succeeded + counts.errored + counts.canceled + counts.expired
+        )
+        found: dict[int, Response | BatchItemError] = {}
+        async for item in await self._client.messages.batches.results(batch_id):
+            index = index_of(item.custom_id)
+            result = item.result
+            if result.type == "succeeded":
+                response = _to_response(result.message, result.message.model)
+                response.usage.cost_usd *= BATCH_DISCOUNT
+                response.metadata["batch_id"] = batch_id
+                found[index] = response
+            elif result.type == "errored":
+                error = result.error.error
+                found[index] = BatchItemError(
+                    index,
+                    "errored",
+                    f"{error.type}: {error.message}",
+                    retryable=error.type != "invalid_request_error",
+                )
+            else:
+                found[index] = BatchItemError(index, result.type, "the batch ended before it ran")
+        return in_order(found, total)
 
     async def __aexit__(self, *args: Any) -> None:
         await self._client.close()

@@ -38,4 +38,6 @@ revenue, costs = await parallel(
 )
 ```
 
+For single calls that can wait up to a day, [batch processing](batches.md) costs half as much.
+
 Many runs at once can hit the provider's rate limits; `max_concurrency` is the simplest control. With [prompt caching](caching.md#prompt-caching), runs that share a long prefix only reuse each other's cache once the first has started answering, so starting one run before the rest can save money.

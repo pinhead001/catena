@@ -31,7 +31,7 @@ print(f"Cost: ${result.usage.cost_usd:.4f}")
 - **Cost tracking** - Know exactly what you're spending, and cap it
 - **Caching** - Stop paying for repeated calls
 - **Retries** - Built-in exponential backoff
-- **Parallel execution** - Process batches efficiently
+- **Parallel execution** - Process many inputs concurrently, or as half-price batch jobs
 - **Composable** - Chain chains together with `>>`
 - **Observable** - Trace every step's time, tokens and cost; export to OpenTelemetry
 - **Tools** - Turn a function into a tool; one call runs the whole tool loop
@@ -114,6 +114,19 @@ One failed document raises and stops the rest. To keep what succeeded, ask for f
 results = await map_parallel(summarize_chain, documents, return_exceptions=True)
 failed = [r for r in results if isinstance(r, Exception)]
 ```
+
+### Batch Processing
+
+Thousands of requests at half price, when answers can wait (usually under an hour, at most 24):
+
+```python
+responses = await provider.complete_batch(
+    [[Message.user(f"Summarize: {doc}")] for doc in documents],
+    max_tokens=500,
+)
+```
+
+Results come back in order with halved costs; a request that failed has a `BatchItemError` in its place. `submit_batch()` and `batch_results(batch_id)` start a batch and collect it later. Works with the OpenAI and Anthropic providers.
 
 ### Caching
 

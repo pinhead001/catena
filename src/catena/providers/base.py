@@ -5,12 +5,13 @@ from __future__ import annotations
 import functools
 import json
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import nullcontext
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from catena import telemetry
+from catena.batch import BatchItemError, wait_until
 from catena.budget import BudgetExceededError, budget, charge_budgets, check_budgets
 from catena.models import Message, Response, StreamChunk, Usage
 from catena.structured import (
@@ -306,6 +307,72 @@ class Provider(ABC):
             messages=history,
             usage=usage,
         )
+
+    async def complete_batch(
+        self,
+        requests: Sequence[list[Message]],
+        *,
+        poll_interval: float = 30.0,
+        timeout: float | None = None,
+        **kwargs: Any,
+    ) -> list[Response | BatchItemError]:
+        """Send many independent requests as one batch job, at half the price.
+
+        Each item of `requests` is a conversation; keyword arguments (`model`,
+        `system`, `max_tokens`, `tools`, ...) apply to all of them, as for
+        `complete()`. The provider answers within 24 hours, usually much
+        sooner; this waits, checking every `poll_interval` seconds.
+
+        Returns one `Response` per request, in order, with batch-discounted
+        cost; a request that got no answer has a `BatchItemError` in its
+        place. With `timeout` (seconds), raises `BatchNotFinishedError` when
+        it runs out; the batch keeps running, and `batch_results()` collects
+        it later.
+
+        Example:
+            ```python
+            responses = await provider.complete_batch(
+                [[Message.user(f"Summarize: {doc}")] for doc in documents],
+                system="Two sentences.",
+            )
+            ```
+        """
+        check_budgets()
+        batch_id = await self.submit_batch(requests, **kwargs)
+        return await self.batch_results(batch_id, poll_interval=poll_interval, timeout=timeout)
+
+    async def submit_batch(self, requests: Sequence[list[Message]], **kwargs: Any) -> str:
+        """Start a batch job without waiting for it; returns its id for `batch_results()`."""
+        if not requests:
+            raise ValueError("A batch needs at least one request")
+        check_budgets()
+        return await self._submit_batch(list(requests), kwargs)
+
+    async def batch_results(
+        self, batch_id: str, *, poll_interval: float = 30.0, timeout: float | None = None
+    ) -> list[Response | BatchItemError]:
+        """Wait for a batch job and return its results, in request order.
+
+        Charges the batch's cost to the budgets in force.
+        """
+        await wait_until(
+            lambda: self._batch_finished(batch_id), batch_id, poll_interval, timeout
+        )
+        results = await self._batch_results(batch_id)
+        charge_budgets(sum(r.usage.cost_usd for r in results if isinstance(r, Response)))
+        return results
+
+    async def _submit_batch(self, requests: list[list[Message]], kwargs: dict[str, Any]) -> str:
+        raise NotImplementedError(
+            f"{type(self).__name__} has no batch API; "
+            "use map_parallel() to run requests concurrently instead"
+        )
+
+    async def _batch_finished(self, batch_id: str) -> bool:
+        raise NotImplementedError
+
+    async def _batch_results(self, batch_id: str) -> list[Response | BatchItemError]:
+        raise NotImplementedError
 
     def cached(self: ProviderT, cache: Cache, ttl: float | None = None) -> ProviderT:
         """Serve repeated `complete()` calls from `cache`; returns this provider.
