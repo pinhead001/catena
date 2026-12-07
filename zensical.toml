@@ -1,0 +1,115 @@
+# Documentation site, built with Zensical: https://zensical.org
+#   pip install -e ".[docs]"
+#   zensical serve           # preview at http://localhost:8000
+#   zensical build --strict  # what CI runs
+
+[project]
+site_name = "Catena"
+site_description = "Lightweight AI agent orchestration for Python"
+site_url = "https://pinhead001.github.io/catena/"
+repo_url = "https://github.com/pinhead001/catena"
+repo_name = "pinhead001/catena"
+edit_uri = "edit/main/docs/"
+copyright = "MIT License"
+
+nav = [
+  { "Home" = "index.md" },
+  { "Getting started" = "getting-started.md" },
+  { "Guide" = [
+    { "Chains" = "guide/chains.md" },
+    { "Providers" = "guide/providers.md" },
+    { "Tools" = "guide/tools.md" },
+    { "Structured output" = "guide/structured-output.md" },
+    { "Streaming" = "guide/streaming.md" },
+    { "Caching" = "guide/caching.md" },
+    { "Cost tracking" = "guide/cost-tracking.md" },
+    { "Observability" = "guide/observability.md" },
+    { "Parallel runs" = "guide/parallel.md" },
+    { "Batch processing" = "guide/batches.md" },
+  ] },
+  { "API reference" = [
+    { "Chain and steps" = "reference/chain.md" },
+    { "Context and messages" = "reference/models.md" },
+    { "Providers" = "reference/providers.md" },
+    { "Tools" = "reference/tools.md" },
+    { "Structured output" = "reference/structured.md" },
+    { "Caching" = "reference/cache.md" },
+    { "Spending caps" = "reference/budget.md" },
+    { "Observers" = "reference/observe.md" },
+    { "Telemetry" = "reference/telemetry.md" },
+    { "Parallel" = "reference/parallel.md" },
+    { "Batch processing" = "reference/batch.md" },
+  ] },
+  { "Changelog" = "changelog.md" },
+]
+
+[project.theme]
+language = "en"
+features = [
+  "content.code.copy",
+  "content.code.annotate",
+  "content.tabs.link",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+]
+
+[project.theme.icon]
+logo = "lucide/link"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+[[project.extra.social]]
+icon = "fontawesome/brands/github"
+link = "https://github.com/pinhead001/catena"
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+def_list = {}
+md_in_html = {}
+toc.permalink = true
+pymdownx.details = {}
+pymdownx.highlight.anchor_linenums = true
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.snippets.base_path = ["."]
+pymdownx.snippets.check_paths = true
+pymdownx.superfences = {}
+pymdownx.tabbed.alternate_style = true
+
+# API reference pages, generated from the docstrings in src/catena.
+[project.plugins.mkdocstrings.handlers.python]
+paths = ["src"]
+
+[project.plugins.mkdocstrings.handlers.python.options]
+docstring_style = "google"
+show_source = false
+show_root_heading = true
+show_root_full_path = false
+show_signature_annotations = true
+separate_signature = true
+signature_crossrefs = true
+members_order = "source"
+merge_init_into_class = true
+filters = ["!^_"]

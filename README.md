@@ -4,11 +4,13 @@
 
 Chain LLM calls together with automatic retries, caching, cost tracking, and parallel execution. Think "LangChain but actually simple."
 
+**Documentation:** <https://pinhead001.github.io/catena/>
+
 ```python
 from catena import Chain, Context
 from catena import providers
 
-provider = providers.openai(model="gpt-4o")
+provider = providers.openai()  # gpt-6.2-sol
 chain = Chain()
 
 @chain.step()
@@ -26,12 +28,12 @@ print(f"Cost: ${result.usage.cost_usd:.4f}")
 
 - **Simple API** - Decorator-based chains, no complex abstractions
 - **Multi-provider** - OpenAI and Anthropic built in, plus every model the [`llm`](https://llm.datasette.io) library supports
-- **Cost tracking** - Know exactly what you're spending
+- **Cost tracking** - Know exactly what you're spending, and cap it
 - **Caching** - Stop paying for repeated calls
 - **Retries** - Built-in exponential backoff
-- **Parallel execution** - Process batches efficiently
+- **Parallel execution** - Process many inputs concurrently, or as half-price batch jobs
 - **Composable** - Chain chains together with `>>`
-- **Observable** - Trace every step's time, tokens and cost
+- **Observable** - Trace every step's time, tokens and cost; export to OpenTelemetry
 - **Tools** - Turn a function into a tool; one call runs the whole tool loop
 - **Structured output** - Typed responses validated against a Pydantic model
 - **Any model** - OpenAI, Anthropic, or anything with an `llm` plugin
@@ -46,7 +48,14 @@ pip install "catena-ai[openai]"
 pip install "catena-ai[anthropic]"
 pip install "catena-ai[structured]"  # Pydantic, for structured output
 pip install "catena-ai[llm]"         # any model with an `llm` plugin (Python 3.11+)
+pip install "catena-ai[otel]"        # OpenTelemetry tracing
 pip install "catena-ai[all]"
+```
+
+Check everything works with your key (a few cents, capped at $1):
+
+```bash
+python -m catena.smoke
 ```
 
 ## Quick Start
@@ -112,6 +121,19 @@ results = await map_parallel(summarize_chain, documents, return_exceptions=True)
 failed = [r for r in results if isinstance(r, Exception)]
 ```
 
+### Batch Processing
+
+Thousands of requests at half price, when answers can wait (usually under an hour, at most 24):
+
+```python
+responses = await provider.complete_batch(
+    [[Message.user(f"Summarize: {doc}")] for doc in documents],
+    max_tokens=500,
+)
+```
+
+Results come back in order with halved costs; a request that failed has a `BatchItemError` in its place. `submit_batch()` and `batch_results(batch_id)` start a batch and collect it later. Works with the OpenAI and Anthropic providers.
+
 ### Caching
 
 ```python
@@ -137,14 +159,47 @@ from catena.middleware import SQLiteCache
 provider = providers.openai().cached(SQLiteCache(".catena-cache.db"))
 ```
 
+### Prompt Caching
+
+This is different from the caching above: the provider still answers, but rereads the parts of the prompt it has seen recently (tools, system prompt, earlier turns) at a fraction of the price. Chains, tool loops and structured-output retries resend the growing conversation on every call, so they benefit most.
+
+OpenAI caches long prompts on its own. For Anthropic, turn it on:
+
+```python
+provider = providers.anthropic(prompt_cache=True)   # entries last 5 minutes from last use
+provider = providers.anthropic(prompt_cache="1h")   # for gaps of 5 to 60 minutes
+await provider.complete(messages, prompt_cache=False)  # or decide per call
+```
+
+Catena marks the end of the tools and system prompt, and the end of the latest turn, so each call rereads everything before it. Rereading costs a tenth of the input price or less; writing a new entry costs 1.25x (2x for `"1h"`). That pays off from the second call that shares a prefix. Prompts below the model's minimum (512 tokens on current Claude models) are not cached.
+
+Usage shows what happened: `usage.input_tokens` is the whole prompt, and `usage.cache_read_tokens` / `usage.cache_write_tokens` are the parts read from and written to the cache. Cost accounts for both.
+
+### Spending Caps
+
+Stop a run before it spends more than you meant to:
+
+```python
+from catena import budget
+
+result = await chain.run("Research this topic", max_cost_usd=0.50)
+results = await map_parallel(chain, documents, max_cost_usd=5.00)  # all runs together
+
+with budget(2.00) as spend:  # or cap a whole block
+    await chain.run("...")
+```
+
+Every model call is checked before it starts; once the budget is spent the next call raises `BudgetExceededError` (not retried), carrying what was spent and the work so far. A run can go over by at most the cost of the call in flight.
+
 ### Cost Tracking
 
-Every response carries its token counts and cost, and `ctx.add_response()` totals them across a chain. Prices for current OpenAI and Anthropic models are built in; a model with no known price is tracked at $0, so add your own:
+Every response carries its token counts and cost, and `ctx.add_response()` totals them across a chain. Prices for current OpenAI and Anthropic models are built in, including prompt-cache rates and long-context surcharges. A model with no known price is tracked at $0, so add your own:
 
 ```python
 from catena.models import set_price
 
 set_price("my-model", 0.50, 1.50)  # USD per million input / output tokens
+set_price("my-model", 0.50, 1.50, cached_input_per_million=0.05)
 ```
 
 ### Context & State
@@ -192,6 +247,14 @@ traces.to_dict()
 #   "total_tokens": 150, "total_cost_usd": 0.0003,
 #   "steps": [{"name": "step1", "duration_ms": 233.9, "success": True,
 #              "error": None, "tokens": 150, "cost_usd": 0.0003}]}]
+```
+
+Or send every run, step, model call and tool call to any OpenTelemetry backend, with GenAI-standard attributes for model, tokens and cost:
+
+```python
+from catena import telemetry
+
+telemetry.instrument()  # after setting up the OpenTelemetry SDK and an exporter
 ```
 
 For one-off callbacks, hook an event directly:
@@ -316,7 +379,7 @@ async def answer(ctx: Context) -> Context:
 # One-time setup, on the command line:
 #   llm keys set openai          (or: llm install llm-ollama, llm-gemini, ...)
 
-provider = providers.llm("gpt-4o-mini")   # any id from `llm models`
+provider = providers.llm("gpt-6-luna")    # any id from `llm models`
 provider = providers.llm()                # your `llm models default`
 
 response = await provider.complete([Message.user("Hello!")])
@@ -395,14 +458,15 @@ from catena import providers
 # OpenAI
 openai = providers.openai(
     api_key: str = None,  # Defaults to OPENAI_API_KEY
-    model: str = "gpt-4o",
-    base_url: str = None,  # For Azure/proxies
+    model: str = "gpt-6.2-sol",
+    base_url: str = None,  # any OpenAI-compatible server (Ollama, vLLM, proxies)
 )
 
 # Anthropic
 anthropic = providers.anthropic(
     api_key: str = None,  # Defaults to ANTHROPIC_API_KEY
     model: str = "claude-opus-5-5",
+    prompt_cache: bool | str = False,  # True / "5m" or "1h"; also per call
 )
 
 # Any model with an `llm` plugin (keys and default model come from llm's config)
@@ -444,6 +508,16 @@ async for chunk in provider.stream(
 
 # Cache repeated calls (MemoryCache, SQLiteCache)
 provider = provider.cached(cache: Cache, ttl: float = None)
+```
+
+## Development
+
+```bash
+pip install -e ".[dev,all]"
+python -m ruff check . && python -m mypy src && python -m pytest
+
+pip install -e ".[docs]"   # Python 3.11+
+zensical serve             # docs preview at http://localhost:8000
 ```
 
 ## License

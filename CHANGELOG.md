@@ -1,5 +1,82 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`python -m catena.smoke`**: checks a plain call, a chain, a tool loop,
+  structured output, streaming, prompt caching and cost tracking (and with
+  `--batch`, a batch job) against the real APIs with your keys, under a
+  spending cap, and prints PASS / WARN / FAIL with what each check cost.
+- **Batch processing**: `provider.complete_batch(requests, ...)` runs many
+  requests through Anthropic's Message Batches or OpenAI's Batch API at half
+  price, returning responses in order (with `BatchItemError` for requests that
+  failed) and batch-discounted cost. `submit_batch()` / `batch_results()` to
+  collect later.
+- **OpenTelemetry tracing**: `catena.telemetry.instrument()` records a span
+  per chain run, step, model call and tool call, with GenAI semantic
+  convention attributes (model, provider, tokens, cache tokens, finish
+  reason) plus `catena.cost_usd`. Prompts and replies are never recorded.
+  Install with `pip install "catena-ai[otel]"`.
+- **Spending caps**: `chain.run(..., max_cost_usd=)`, `run_tools(...,
+  max_cost_usd=)`, `map_parallel(..., max_cost_usd=)` (shared by all runs) and
+  `with budget(...)`. Every model call is checked against the budgets in force
+  before it starts and charged after; once spent, the next call raises
+  `BudgetExceededError`, which steps don't retry.
+- **Prompt caching for Anthropic**: `providers.anthropic(prompt_cache=True)` (or
+  `"1h"`, or `prompt_cache=` per call) caches the tools, system prompt and
+  conversation so later calls in a chain or tool loop reread them at a tenth of
+  the input price or less.
+- **Cache-aware usage and cost**: `Usage` gains `cache_read_tokens` and
+  `cache_write_tokens`, filled in by the Anthropic and OpenAI providers, and
+  cost prices cache reads, cache writes (including 1-hour / 24-hour retention)
+  and long-context surcharges.
+- **Documentation site** (`docs/`, built with Zensical): guides for every
+  feature plus an API reference generated from the docstrings. Build it with
+  `pip install -e ".[docs]"` and `zensical serve`.
+- Prices for current OpenAI models (GPT-6.2 Astra and Sol, GPT-6.1, GPT-6,
+  GPT-5.x, GPT-4.1, o-series). `set_price()` takes cache rates;
+  `catena.models.price_for()` and `ModelPrice` describe a model's full price.
+
+### Changed (may affect existing code)
+
+- The OpenAI provider defaults to `gpt-6.2-sol` (was `gpt-4o`).
+- `max_tokens` goes to OpenAI as `max_completion_tokens`; reasoning models
+  reject `max_tokens`. Servers set with `base_url` (Ollama, vLLM) still get
+  `max_tokens`.
+- `Usage.input_tokens` from the Anthropic provider now counts the whole prompt,
+  cached parts included (Anthropic reports only the uncached remainder).
+- `PRICING` values are `ModelPrice` objects instead of `(input, output)` tuples.
+- `@chain.step()` returns the function unchanged (it used to replace a plain
+  function with a coroutine wrapper). Steps now reject `timeout <= 0` and a
+  negative `retry_delay`.
+- Tool errors sent back to the model name the exception type
+  (`Error: KeyError: 'x'` instead of `Error: 'x'`).
+- The Anthropic provider raises `ValueError` when there is no user message,
+  instead of sending an invented "Hello".
+
+### Fixed
+
+- `@chain.step()` used `asyncio.iscoroutinefunction`, which is deprecated in
+  Python 3.14 and removed in 3.16, where every chain would have broken. Steps
+  are now detected by what they return, so `functools.partial` and callable
+  objects work as async steps too.
+- `MemoryCache` stored the response it returned, so a caller changing that
+  response (or its tool-call arguments) changed what later hits returned.
+- An assistant turn with no text and no tool calls (a refusal, or a reply cut
+  off while thinking) was sent to Anthropic as empty content, which the API
+  rejects; such turns are now skipped.
+- Models missing from the price table cost $0 silently, which also meant
+  spending caps could never stop them; Catena now logs a warning once per
+  model. Added prices for Claude Opus 4.5 and Sonnet 4.5.
+- Cost could count negative uncached tokens if a provider reported more
+  cached tokens than prompt tokens.
+- OpenAI refusals were dropped; they are now in `response.metadata["refusal"]`.
+- A tool whose normal output started with "Error: " was traced as failed.
+- CI and release workflows used GitHub Actions versions on the deprecated
+  Node.js 20 runtime; CI now also tests Python 3.14.
+
+
 ## 0.4.0
 
 ### Added

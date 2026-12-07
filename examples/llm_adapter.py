@@ -5,7 +5,7 @@ Setup (once):
     llm keys set openai            # or: llm install llm-ollama, llm-gemini, ...
 
 Pass any model id from `llm models` on the command line:
-    python examples/llm_adapter.py gpt-4o-mini
+    python examples/llm_adapter.py gpt-6-luna
 """
 
 import asyncio

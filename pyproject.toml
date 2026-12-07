@@ -22,6 +22,7 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = []
@@ -32,23 +33,32 @@ anthropic = ["anthropic>=0.18.0"]
 structured = ["pydantic>=2.0.0"]
 # llm itself needs Python 3.11+; on 3.10 the extra installs nothing.
 llm = ["llm>=0.37; python_version >= '3.11'"]
+otel = ["opentelemetry-api>=1.20"]
 all = [
     "openai>=1.0.0",
     "anthropic>=0.18.0",
     "pydantic>=2.0.0",
     "llm>=0.37; python_version >= '3.11'",
+    "opentelemetry-api>=1.20",
+]
+# The documentation site (zensical.toml). Zensical needs Python 3.11+.
+docs = [
+    "zensical>=0.1.3; python_version >= '3.11'",
+    "mkdocstrings[python]>=1.0",
 ]
 dev = [
     "pytest>=7.0.0",
     "pytest-asyncio>=0.21.0",
     "ruff>=0.1.0",
     "mypy>=1.0.0",
+    "opentelemetry-sdk>=1.20",
 ]
 
 [project.urls]
 Homepage = "https://github.com/pinhead001/catena"
 Repository = "https://github.com/pinhead001/catena"
 Issues = "https://github.com/pinhead001/catena/issues"
+Documentation = "https://pinhead001.github.io/catena/"
 
 [tool.hatch.version]
 path = "src/catena/__init__.py"

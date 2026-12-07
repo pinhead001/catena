@@ -56,9 +56,5 @@ class Context:
         return Context(
             messages=[replace(message) for message in self.messages],
             data=self.data.copy(),
-            usage=Usage(
-                input_tokens=self.usage.input_tokens,
-                output_tokens=self.usage.output_tokens,
-                cost_usd=self.usage.cost_usd,
-            ),
+            usage=replace(self.usage),
         )

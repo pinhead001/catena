@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -9,11 +10,11 @@ import sqlite3
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import wraps
 from typing import Any, TypeVar
 
-from catena.models import Message, Response, Usage
+from catena.models import Message, Response
 from catena.tools import Tool
 
 T = TypeVar("T")
@@ -47,18 +48,10 @@ def _hash_messages(messages: list[Message], model: str, **kwargs: Any) -> str:
 
 
 def _free_copy(response: Response) -> Response:
-    """A copy of a stored response at zero cost: a cache hit is free."""
-    return Response(
-        content=response.content,
-        model=response.model,
-        usage=Usage(
-            input_tokens=response.usage.input_tokens,
-            output_tokens=response.usage.output_tokens,
-            cost_usd=0.0,
-        ),
-        metadata=response.metadata.copy(),
-        tool_calls=list(response.tool_calls),
-    )
+    """An independent copy of a stored response at zero cost: a cache hit is free."""
+    copied = copy.deepcopy(response)
+    copied.usage = replace(copied.usage, cost_usd=0.0)
+    return copied
 
 
 @dataclass
@@ -193,7 +186,8 @@ class MemoryCache(Cache):
 
         if self.max_size > 0:
             self._cache[key] = CacheEntry(
-                response=response,
+                # A copy: the caller keeps the original and may change it.
+                response=copy.deepcopy(response),
                 created_at=now,
                 expires_at=None if ttl is None else now + ttl,
             )

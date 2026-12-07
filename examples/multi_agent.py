@@ -7,8 +7,8 @@ from catena import Chain, Context, Message, providers
 
 async def main():
     # Use different models for different roles
-    fast = providers.openai(model="gpt-4o-mini")
-    smart = providers.openai(model="gpt-4o")
+    fast = providers.openai(model="gpt-6-luna")
+    smart = providers.openai(model="gpt-6.2-sol")
 
     # Research agent chain
     researcher = Chain(name="researcher")

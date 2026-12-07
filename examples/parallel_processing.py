@@ -7,7 +7,7 @@ from catena.parallel import map_parallel
 
 
 async def main():
-    provider = providers.openai(model="gpt-4o-mini")
+    provider = providers.openai(model="gpt-6-luna")
 
     # Create a summarization chain
     summarize = Chain(name="summarize")

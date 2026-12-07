@@ -448,3 +448,24 @@ async def test_unconvertible_arguments_are_reported_to_the_model_without_calling
     assert calls == []
     assert results[0][1].startswith("Error:")
     assert "times" in results[0][1] or "integer" in results[0][1]
+
+
+@pytest.mark.asyncio
+async def test_tool_error_names_the_exception_type():
+    @tool
+    def lookup(key: str) -> str:
+        """Look up a key."""
+        return {"a": "1"}[key]
+
+    @tool
+    def bare() -> str:
+        """Fails without a message."""
+        raise RuntimeError()
+
+    calls = [
+        ToolCall(id="c1", name="lookup", arguments={"key": "zz"}),
+        ToolCall(id="c2", name="bare"),
+    ]
+    results = dict(await run_tool_calls([lookup, bare], calls))
+
+    assert results == {"c1": "Error: KeyError: 'zz'", "c2": "Error: RuntimeError"}

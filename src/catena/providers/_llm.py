@@ -33,10 +33,12 @@ class LLMProvider(Provider):
         ```python
         from catena import providers
 
-        provider = providers.llm("gpt-4o-mini")
+        provider = providers.llm("gpt-6-luna")
         response = await provider.complete([Message.user("Hello!")])
         ```
     """
+
+    provider_name = "llm"  # gen_ai.provider.name in traces
 
     def __init__(self, model: str | None = None, key: str | None = None) -> None:
         try:

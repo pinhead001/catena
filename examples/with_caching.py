@@ -9,7 +9,7 @@ from catena.middleware import MemoryCache
 async def main():
     # Repeated calls with the same input are answered from the cache
     cache = MemoryCache(max_size=100, default_ttl=3600)
-    provider = providers.openai(model="gpt-4o-mini").cached(cache)
+    provider = providers.openai(model="gpt-6-luna").cached(cache)
 
     chain = Chain(name="cached-qa")
 

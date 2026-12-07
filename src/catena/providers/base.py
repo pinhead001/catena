@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import functools
 import json
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import nullcontext
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, TypeVar
 
+from catena import telemetry
+from catena.batch import BatchItemError, wait_until
+from catena.budget import BudgetExceededError, budget, charge_budgets, check_budgets
 from catena.models import Message, Response, StreamChunk, Usage
 from catena.structured import (
     StructuredOutputError,
@@ -22,9 +28,89 @@ if TYPE_CHECKING:
 
 ProviderT = TypeVar("ProviderT", bound="Provider")
 
+# Set while a provider call is being metered, so a provider whose complete()
+# calls another's (a subclass calling super(), a router) is charged once.
+_metering: ContextVar[bool] = ContextVar("catena_metering", default=False)
+
+
+def _metered_complete(
+    complete: Callable[..., Awaitable[Response]],
+) -> Callable[..., Awaitable[Response]]:
+    """Wrap a provider's complete(): check budgets before the call, charge them after."""
+
+    @functools.wraps(complete)
+    async def metered(self: Provider, messages: list[Message], **kwargs: Any) -> Response:
+        if _metering.get():
+            return await complete(self, messages, **kwargs)
+        check_budgets()
+        attributes = telemetry.model_call_attributes(self, kwargs, stream=False)
+        token = _metering.set(True)
+        try:
+            with telemetry.span(f"chat {attributes[telemetry.REQUEST_MODEL]}", attributes) as span:
+                response = await complete(self, messages, **kwargs)
+                telemetry.record_response(span, response)
+        finally:
+            _metering.reset(token)
+        charge_budgets(response.usage.cost_usd)
+        return response
+
+    return metered
+
+
+def _metered_stream(
+    stream: Callable[..., AsyncIterator[StreamChunk]],
+) -> Callable[..., AsyncIterator[StreamChunk]]:
+    """Wrap a provider's stream(): check budgets first, charge the final chunk's usage."""
+
+    @functools.wraps(stream)
+    async def metered(
+        self: Provider, messages: list[Message], **kwargs: Any
+    ) -> AsyncIterator[StreamChunk]:
+        check_budgets()
+        attributes = telemetry.model_call_attributes(self, kwargs, stream=True)
+        span = telemetry.start_span(f"chat {attributes[telemetry.REQUEST_MODEL]}", attributes)
+        error: BaseException | None = None
+        try:
+            async for chunk in stream(self, messages, **kwargs):
+                # A stream that wraps another passes the same final chunk through:
+                # charge it once.
+                if chunk.done and chunk.usage and not chunk.__dict__.get("_catena_charged"):
+                    chunk.__dict__["_catena_charged"] = True
+                    charge_budgets(chunk.usage.cost_usd)
+                    if chunk.response is not None:
+                        telemetry.record_response(span, chunk.response)
+                    else:
+                        telemetry.set_usage(span, chunk.usage)
+                yield chunk
+        except GeneratorExit:
+            raise  # the caller stopped reading early: not a failure
+        except BaseException as e:
+            error = e
+            raise
+        finally:
+            telemetry.end_span(span, error)
+
+    return metered
+
 
 class Provider(ABC):
-    """Abstract base class for LLM providers."""
+    """Abstract base class for LLM providers.
+
+    Subclasses implement `complete()` and `stream()`. Every call through them
+    is metered: it is checked against the budgets in force (see
+    `catena.budget`) and charged to them.
+    """
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        if "complete" in cls.__dict__ and not getattr(
+            cls.__dict__["complete"], "__isabstractmethod__", False
+        ):
+            cls.complete = _metered_complete(cls.__dict__["complete"])  # type: ignore[method-assign, assignment]
+        if "stream" in cls.__dict__ and not getattr(
+            cls.__dict__["stream"], "__isabstractmethod__", False
+        ):
+            cls.stream = _metered_stream(cls.__dict__["stream"])  # type: ignore[method-assign]
 
     @abstractmethod
     async def complete(
@@ -168,6 +254,7 @@ class Provider(ABC):
         *,
         max_turns: int = 10,
         tool_choice: str | None = None,
+        max_cost_usd: float | None = None,
         **kwargs: Any,
     ) -> ToolRun:
         """Let the model use tools until it answers.
@@ -177,6 +264,9 @@ class Provider(ABC):
         A tool that raises is reported to the model as an error so it can
         recover. `tool_choice` applies to the first model call only; `max_turns`
         caps the number of model calls, raising `ToolLoopError` beyond it.
+        `max_cost_usd` caps what the loop may spend, raising
+        `BudgetExceededError` (with the conversation so far) before the call
+        that would start past it.
 
         Example:
             ```python
@@ -191,24 +281,98 @@ class Provider(ABC):
         history = list(messages)
         usage = Usage()
 
-        for turn in range(1, max_turns + 1):
-            response = await self.complete(
-                history, tools=tools, tool_choice=tool_choice if turn == 1 else None, **kwargs
-            )
-            usage = usage + response.usage
-            history.append(response.message)
+        with budget(max_cost_usd) if max_cost_usd is not None else nullcontext():
+            for turn in range(1, max_turns + 1):
+                try:
+                    response = await self.complete(
+                        history,
+                        tools=tools,
+                        tool_choice=tool_choice if turn == 1 else None,
+                        **kwargs,
+                    )
+                except BudgetExceededError as e:
+                    e.messages = e.messages or history
+                    raise
+                usage = usage + response.usage
+                history.append(response.message)
 
-            if not response.tool_calls:
-                return ToolRun(response=response, messages=history, usage=usage, turns=turn)
+                if not response.tool_calls:
+                    return ToolRun(response=response, messages=history, usage=usage, turns=turn)
 
-            for tool_call_id, content in await run_tool_calls(tools, response.tool_calls):
-                history.append(Message.tool(content, tool_call_id=tool_call_id))
+                for tool_call_id, content in await run_tool_calls(tools, response.tool_calls):
+                    history.append(Message.tool(content, tool_call_id=tool_call_id))
 
         raise ToolLoopError(
             f"The model was still calling tools after {max_turns} turns",
             messages=history,
             usage=usage,
         )
+
+    async def complete_batch(
+        self,
+        requests: Sequence[list[Message]],
+        *,
+        poll_interval: float = 30.0,
+        timeout: float | None = None,
+        **kwargs: Any,
+    ) -> list[Response | BatchItemError]:
+        """Send many independent requests as one batch job, at half the price.
+
+        Each item of `requests` is a conversation; keyword arguments (`model`,
+        `system`, `max_tokens`, `tools`, ...) apply to all of them, as for
+        `complete()`. The provider answers within 24 hours, usually much
+        sooner; this waits, checking every `poll_interval` seconds.
+
+        Returns one `Response` per request, in order, with batch-discounted
+        cost; a request that got no answer has a `BatchItemError` in its
+        place. With `timeout` (seconds), raises `BatchNotFinishedError` when
+        it runs out; the batch keeps running, and `batch_results()` collects
+        it later.
+
+        Example:
+            ```python
+            responses = await provider.complete_batch(
+                [[Message.user(f"Summarize: {doc}")] for doc in documents],
+                system="Two sentences.",
+            )
+            ```
+        """
+        check_budgets()
+        batch_id = await self.submit_batch(requests, **kwargs)
+        return await self.batch_results(batch_id, poll_interval=poll_interval, timeout=timeout)
+
+    async def submit_batch(self, requests: Sequence[list[Message]], **kwargs: Any) -> str:
+        """Start a batch job without waiting for it; returns its id for `batch_results()`."""
+        if not requests:
+            raise ValueError("A batch needs at least one request")
+        check_budgets()
+        return await self._submit_batch(list(requests), kwargs)
+
+    async def batch_results(
+        self, batch_id: str, *, poll_interval: float = 30.0, timeout: float | None = None
+    ) -> list[Response | BatchItemError]:
+        """Wait for a batch job and return its results, in request order.
+
+        Charges the batch's cost to the budgets in force.
+        """
+        await wait_until(
+            lambda: self._batch_finished(batch_id), batch_id, poll_interval, timeout
+        )
+        results = await self._batch_results(batch_id)
+        charge_budgets(sum(r.usage.cost_usd for r in results if isinstance(r, Response)))
+        return results
+
+    async def _submit_batch(self, requests: list[list[Message]], kwargs: dict[str, Any]) -> str:
+        raise NotImplementedError(
+            f"{type(self).__name__} has no batch API; "
+            "use map_parallel() to run requests concurrently instead"
+        )
+
+    async def _batch_finished(self, batch_id: str) -> bool:
+        raise NotImplementedError
+
+    async def _batch_results(self, batch_id: str) -> list[Response | BatchItemError]:
+        raise NotImplementedError
 
     def cached(self: ProviderT, cache: Cache, ttl: float | None = None) -> ProviderT:
         """Serve repeated `complete()` calls from `cache`; returns this provider.

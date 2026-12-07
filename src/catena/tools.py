@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal, Union, get_args, get_origin, get_type_hints
 
+from catena import telemetry
 from catena.models import Message, Response, Usage
 
 _JSON_TYPE_MAP: dict[Any, str] = {
@@ -342,15 +343,32 @@ async def run_tool_calls(tools: list[Tool], tool_calls: list[Any]) -> list[Any]:
     by_name = {t.name: t for t in tools}
 
     async def run_one(call: Any) -> tuple[str, str]:
+        attributes = {
+            telemetry.OPERATION: "execute_tool",
+            telemetry.TOOL_NAME: call.name,
+            telemetry.TOOL_CALL_ID: call.id,
+        }
+        with telemetry.span(f"execute_tool {call.name}", attributes) as span:
+            content, failed = await run_unobserved(call)
+            if span is not None and failed:
+                from opentelemetry.trace import Status, StatusCode
+
+                span.set_status(Status(StatusCode.ERROR, content.removeprefix("Error: ")))
+            return call.id, content
+
+    async def run_unobserved(call: Any) -> tuple[str, bool]:
+        """The text sent back to the model, and whether the call failed."""
         matched = by_name.get(call.name)
         if matched is None:
-            return call.id, f"Error: unknown tool '{call.name}'"
+            return f"Error: unknown tool '{call.name}'", True
         if getattr(call, "error", None):
-            return call.id, f"Error: {call.error}"
+            return f"Error: {call.error}", True
         try:
             result = await matched.call(**call.arguments)
         except Exception as e:
-            return call.id, f"Error: {e}"
-        return call.id, _result_text(result)
+            # The type too: KeyError('x') alone would read as just "'x'".
+            detail = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+            return f"Error: {detail}", True
+        return _result_text(result), False
 
     return await asyncio.gather(*[run_one(c) for c in tool_calls])
