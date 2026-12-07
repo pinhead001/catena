@@ -33,6 +33,7 @@ nav = [
     { "Tools" = "reference/tools.md" },
     { "Structured output" = "reference/structured.md" },
     { "Caching" = "reference/cache.md" },
+    { "Spending caps" = "reference/budget.md" },
     { "Observers" = "reference/observe.md" },
     { "Parallel" = "reference/parallel.md" },
   ] },

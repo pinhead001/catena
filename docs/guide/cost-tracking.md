@@ -13,6 +13,37 @@ Every [`Response`](../reference/models.md#catena.models.Response) carries a [`Us
 
 `ctx.add_response()` adds each call's usage to `ctx.usage`, so `result.usage` after a chain run is the total. Usages add and subtract: `run_a.usage + run_b.usage`.
 
+## Spending caps
+
+Cap what a run may spend with `max_cost_usd`:
+
+```python
+result = await chain.run("Research this topic", max_cost_usd=0.50)
+run = await provider.run_tools(messages, tools=[search], max_cost_usd=0.20)
+results = await map_parallel(chain, documents, max_cost_usd=5.00)  # all runs together
+```
+
+Or cap everything inside a block, and see what it spent:
+
+```python
+from catena import budget
+
+with budget(2.00) as spend:
+    await chain.run("...")
+    await other_chain.run("...")
+print(f"${spend.spent_usd:.4f} of ${spend.max_cost_usd:.2f}")
+```
+
+Every model call through a Catena provider is checked against the budget before it starts and charged to it after: steps, retries, tool loops, structured-output retries and streams alike. Once the budget is spent, the next call raises [`BudgetExceededError`](../reference/budget.md#catena.budget.BudgetExceededError) instead of running, and a chain step does not retry it.
+
+- The error says how much was spent (`error.budget.spent_usd`). From `chain.run`, `error.context` is the context as the last completed step left it; from `run_tools`, `error.messages` is the conversation so far.
+- A call's cost is only known once it finishes, so a run can go over by the cost of one call; under `map_parallel`, by one call per run in flight.
+- Budgets nest: a call is charged to every enclosing budget, and whichever runs out first stops it.
+- Cache hits are free and are never refused.
+- Costs come from Catena's [price table](#how-cost-is-worked-out); a model that isn't in it costs $0 and is never stopped.
+
+Custom providers are metered too: subclass `Provider` and implement `complete()` and `stream()` as usual.
+
 ## How cost is worked out
 
 Catena prices each call from its token counts and a built-in table of current OpenAI and Anthropic prices:

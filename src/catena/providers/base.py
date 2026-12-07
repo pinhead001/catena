@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import functools
 import json
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import nullcontext
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, TypeVar
 
+from catena.budget import BudgetExceededError, budget, charge_budgets, check_budgets
 from catena.models import Message, Response, StreamChunk, Usage
 from catena.structured import (
     StructuredOutputError,
@@ -22,9 +26,71 @@ if TYPE_CHECKING:
 
 ProviderT = TypeVar("ProviderT", bound="Provider")
 
+# Set while a provider call is being metered, so a provider whose complete()
+# calls another's (a subclass calling super(), a router) is charged once.
+_metering: ContextVar[bool] = ContextVar("catena_metering", default=False)
+
+
+def _metered_complete(
+    complete: Callable[..., Awaitable[Response]],
+) -> Callable[..., Awaitable[Response]]:
+    """Wrap a provider's complete(): check budgets before the call, charge them after."""
+
+    @functools.wraps(complete)
+    async def metered(self: Provider, messages: list[Message], **kwargs: Any) -> Response:
+        if _metering.get():
+            return await complete(self, messages, **kwargs)
+        check_budgets()
+        token = _metering.set(True)
+        try:
+            response = await complete(self, messages, **kwargs)
+        finally:
+            _metering.reset(token)
+        charge_budgets(response.usage.cost_usd)
+        return response
+
+    return metered
+
+
+def _metered_stream(
+    stream: Callable[..., AsyncIterator[StreamChunk]],
+) -> Callable[..., AsyncIterator[StreamChunk]]:
+    """Wrap a provider's stream(): check budgets first, charge the final chunk's usage."""
+
+    @functools.wraps(stream)
+    async def metered(
+        self: Provider, messages: list[Message], **kwargs: Any
+    ) -> AsyncIterator[StreamChunk]:
+        check_budgets()
+        async for chunk in stream(self, messages, **kwargs):
+            # A stream that wraps another passes the same final chunk through:
+            # charge it once.
+            if chunk.done and chunk.usage and not chunk.__dict__.get("_catena_charged"):
+                chunk.__dict__["_catena_charged"] = True
+                charge_budgets(chunk.usage.cost_usd)
+            yield chunk
+
+    return metered
+
 
 class Provider(ABC):
-    """Abstract base class for LLM providers."""
+    """Abstract base class for LLM providers.
+
+    Subclasses implement `complete()` and `stream()`. Every call through them
+    is metered: it is checked against the budgets in force (see
+    `catena.budget`) and charged to them.
+    """
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        if "complete" in cls.__dict__ and not getattr(
+            cls.__dict__["complete"], "__isabstractmethod__", False
+        ):
+            cls.complete = _metered_complete(cls.__dict__["complete"])  # type: ignore[method-assign, assignment]
+        if "stream" in cls.__dict__ and not getattr(
+            cls.__dict__["stream"], "__isabstractmethod__", False
+        ):
+            cls.stream = _metered_stream(cls.__dict__["stream"])  # type: ignore[method-assign]
 
     @abstractmethod
     async def complete(
@@ -168,6 +234,7 @@ class Provider(ABC):
         *,
         max_turns: int = 10,
         tool_choice: str | None = None,
+        max_cost_usd: float | None = None,
         **kwargs: Any,
     ) -> ToolRun:
         """Let the model use tools until it answers.
@@ -177,6 +244,9 @@ class Provider(ABC):
         A tool that raises is reported to the model as an error so it can
         recover. `tool_choice` applies to the first model call only; `max_turns`
         caps the number of model calls, raising `ToolLoopError` beyond it.
+        `max_cost_usd` caps what the loop may spend, raising
+        `BudgetExceededError` (with the conversation so far) before the call
+        that would start past it.
 
         Example:
             ```python
@@ -191,18 +261,26 @@ class Provider(ABC):
         history = list(messages)
         usage = Usage()
 
-        for turn in range(1, max_turns + 1):
-            response = await self.complete(
-                history, tools=tools, tool_choice=tool_choice if turn == 1 else None, **kwargs
-            )
-            usage = usage + response.usage
-            history.append(response.message)
+        with budget(max_cost_usd) if max_cost_usd is not None else nullcontext():
+            for turn in range(1, max_turns + 1):
+                try:
+                    response = await self.complete(
+                        history,
+                        tools=tools,
+                        tool_choice=tool_choice if turn == 1 else None,
+                        **kwargs,
+                    )
+                except BudgetExceededError as e:
+                    e.messages = e.messages or history
+                    raise
+                usage = usage + response.usage
+                history.append(response.message)
 
-            if not response.tool_calls:
-                return ToolRun(response=response, messages=history, usage=usage, turns=turn)
+                if not response.tool_calls:
+                    return ToolRun(response=response, messages=history, usage=usage, turns=turn)
 
-            for tool_call_id, content in await run_tool_calls(tools, response.tool_calls):
-                history.append(Message.tool(content, tool_call_id=tool_call_id))
+                for tool_call_id, content in await run_tool_calls(tools, response.tool_calls):
+                    history.append(Message.tool(content, tool_call_id=tool_call_id))
 
         raise ToolLoopError(
             f"The model was still calling tools after {max_turns} turns",

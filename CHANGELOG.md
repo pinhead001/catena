@@ -4,6 +4,11 @@
 
 ### Added
 
+- **Spending caps**: `chain.run(..., max_cost_usd=)`, `run_tools(...,
+  max_cost_usd=)`, `map_parallel(..., max_cost_usd=)` (shared by all runs) and
+  `with budget(...)`. Every model call is checked against the budgets in force
+  before it starts and charged after; once spent, the next call raises
+  `BudgetExceededError`, which steps don't retry.
 - **Prompt caching for Anthropic**: `providers.anthropic(prompt_cache=True)` (or
   `"1h"`, or `prompt_cache=` per call) caches the tools, system prompt and
   conversation so later calls in a chain or tool loop reread them at a tenth of

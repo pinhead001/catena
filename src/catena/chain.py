@@ -8,9 +8,11 @@ import inspect
 import random
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, TypeVar, overload
 
+from catena.budget import BudgetExceededError, budget
 from catena.context import Context
 from catena.models import Message
 
@@ -226,12 +228,16 @@ class Chain:
         self,
         input: str | list[Message] | Context | None = None,
         context: Context | None = None,
+        *,
+        max_cost_usd: float | None = None,
     ) -> Context:
         """Execute the chain.
 
         Args:
             input: Initial input - can be a string, list of messages, or context
             context: An existing context to continue from; `input` is added to it
+            max_cost_usd: Stop the run before any model call once this much has
+                been spent in it, raising `BudgetExceededError`
 
         Returns:
             The final context after all steps complete
@@ -250,8 +256,13 @@ class Chain:
         for observer in self._observers:
             observer.on_chain_start(self.name, ctx)
         try:
-            for step in self.steps:
-                ctx = await self._run_step(step, ctx)
+            with budget(max_cost_usd) if max_cost_usd is not None else nullcontext():
+                for step in self.steps:
+                    try:
+                        ctx = await self._run_step(step, ctx)
+                    except BudgetExceededError as e:
+                        e.context = e.context or ctx
+                        raise
         finally:
             # Also after a failure, with the context as the last good step left it.
             for observer in self._observers:

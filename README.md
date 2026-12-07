@@ -28,7 +28,7 @@ print(f"Cost: ${result.usage.cost_usd:.4f}")
 
 - **Simple API** - Decorator-based chains, no complex abstractions
 - **Multi-provider** - OpenAI and Anthropic built in, plus every model the [`llm`](https://llm.datasette.io) library supports
-- **Cost tracking** - Know exactly what you're spending
+- **Cost tracking** - Know exactly what you're spending, and cap it
 - **Caching** - Stop paying for repeated calls
 - **Retries** - Built-in exponential backoff
 - **Parallel execution** - Process batches efficiently
@@ -154,6 +154,22 @@ await provider.complete(messages, prompt_cache=False)  # or decide per call
 Catena marks the end of the tools and system prompt, and the end of the latest turn, so each call rereads everything before it. Rereading costs a tenth of the input price or less; writing a new entry costs 1.25x (2x for `"1h"`). That pays off from the second call that shares a prefix. Prompts below the model's minimum (512 tokens on current Claude models) are not cached.
 
 Usage shows what happened: `usage.input_tokens` is the whole prompt, and `usage.cache_read_tokens` / `usage.cache_write_tokens` are the parts read from and written to the cache. Cost accounts for both.
+
+### Spending Caps
+
+Stop a run before it spends more than you meant to:
+
+```python
+from catena import budget
+
+result = await chain.run("Research this topic", max_cost_usd=0.50)
+results = await map_parallel(chain, documents, max_cost_usd=5.00)  # all runs together
+
+with budget(2.00) as spend:  # or cap a whole block
+    await chain.run("...")
+```
+
+Every model call is checked before it starts; once the budget is spent the next call raises `BudgetExceededError` (not retried), carrying what was spent and the work so far. A run can go over by at most the cost of the call in flight.
 
 ### Cost Tracking
 

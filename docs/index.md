@@ -29,7 +29,7 @@ print(f"${result.usage.cost_usd:.4f}")
 - **[Tools](guide/tools.md)**: turn a function into a tool; one call runs the whole tool loop.
 - **[Structured output](guide/structured-output.md)**: typed results validated against a Pydantic model, with automatic retries.
 - **[Caching](guide/caching.md)**: skip repeated calls entirely, and reread long prompts at a fraction of the price.
-- **[Cost tracking](guide/cost-tracking.md)**: tokens and dollars on every response, totalled across a chain.
+- **[Cost tracking](guide/cost-tracking.md)**: tokens and dollars on every response, totalled across a chain, with spending caps.
 - **[Observability](guide/observability.md)**: per-step time, tokens and cost for every run.
 - **[Parallel runs](guide/parallel.md)**: map a chain over many inputs with a concurrency limit.
 
