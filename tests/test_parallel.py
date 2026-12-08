@@ -77,3 +77,111 @@ async def test_parallel_gathers_runs():
     results = await parallel(chain.run("a"), chain.run("b"))
 
     assert [r.messages[-1].content for r in results] == ["A", "B"]
+
+
+@pytest.mark.asyncio
+async def test_inputs_are_read_lazily_and_only_max_concurrency_runs_exist():
+    chain, state = _echo_chain(delay=0.005)
+    pulled = []
+
+    def documents():
+        for i in range(50):
+            pulled.append(i)
+            # Never more than the running runs plus the one being started.
+            assert len(pulled) - state["finished"] <= 3 + 1
+            yield f"doc{i}"
+
+    results = await map_parallel(chain, documents(), max_concurrency=3)
+
+    assert len(results) == 50
+    assert [r.messages[-1].content for r in results[:3]] == ["DOC0", "DOC1", "DOC2"]
+    assert state["peak"] == 3
+
+
+@pytest.mark.asyncio
+async def test_async_iterable_inputs():
+    chain, _ = _echo_chain()
+
+    async def documents():
+        for name in ["a", "b", "c"]:
+            await asyncio.sleep(0)
+            yield name
+
+    results = await map_parallel(chain, documents(), max_concurrency=2)
+
+    assert [r.messages[-1].content for r in results] == ["A", "B", "C"]
+
+
+@pytest.mark.asyncio
+async def test_iter_parallel_yields_as_runs_finish_with_their_index():
+    from catena.parallel import iter_parallel
+
+    chain = Chain()
+
+    @chain.step(retries=0)
+    async def wait(ctx: Context) -> Context:
+        await asyncio.sleep({"slow": 0.05, "fast": 0.0}[ctx.messages[0].content])
+        return ctx
+
+    seen = [(i, r.messages[0].content) async for i, r in iter_parallel(chain, ["slow", "fast"])]
+
+    assert seen == [(1, "fast"), (0, "slow")]
+
+
+@pytest.mark.asyncio
+async def test_iter_parallel_holds_results_back_when_the_consumer_is_slow():
+    from catena.parallel import iter_parallel
+
+    chain, state = _echo_chain()
+    consumed = 0
+    most_unread = 0
+
+    async for _index, _result in iter_parallel(chain, [str(i) for i in range(40)], 2):
+        consumed += 1
+        await asyncio.sleep(0.002)  # a slow consumer
+        most_unread = max(most_unread, state["finished"] - consumed)
+
+    assert consumed == state["finished"] == 40
+    # Finished-but-unread results never exceed the queue (2) plus a run per worker (2).
+    assert most_unread <= 4
+
+
+@pytest.mark.asyncio
+async def test_stopping_iter_parallel_early_cancels_the_rest():
+    from catena.parallel import iter_parallel
+
+    chain, state = _echo_chain(delay=0.01)
+    pulled = []
+
+    def documents():
+        for i in range(1_000):
+            pulled.append(i)
+            yield str(i)
+
+    stream = iter_parallel(chain, documents(), max_concurrency=4)
+    async for _ in stream:
+        break
+    await stream.aclose()
+    await asyncio.sleep(0.05)
+
+    assert len(pulled) < 20
+    assert state["running"] == 0
+
+
+@pytest.mark.asyncio
+async def test_a_failing_input_source_raises():
+    chain, _ = _echo_chain()
+
+    def documents():
+        yield "a"
+        raise OSError("disk gone")
+
+    with pytest.raises(OSError, match="disk gone"):
+        await map_parallel(chain, documents(), max_concurrency=2)
+
+
+@pytest.mark.asyncio
+async def test_empty_inputs():
+    chain, _ = _echo_chain()
+
+    assert await map_parallel(chain, []) == []
