@@ -52,6 +52,9 @@ dev = [
     "opentelemetry-sdk>=1.20",
 ]
 
+[project.scripts]
+catena = "catena.cli:main"
+
 [project.urls]
 Homepage = "https://github.com/pinhead001/catena"
 Repository = "https://github.com/pinhead001/catena"

@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Catena dashboard</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <h1>Catena</h1>
+      <span class="db" id="db"></span>
+    </div>
+    <div class="filters" role="group" aria-label="Period">
+      <button type="button" data-days="1">24 hours</button>
+      <button type="button" data-days="7">7 days</button>
+      <button type="button" data-days="30" aria-pressed="true">30 days</button>
+      <button type="button" data-days="90">90 days</button>
+      <button type="button" data-days="0">All</button>
+    </div>
+  </header>
+
+  <main id="main">
+    <p class="notice" id="notice" hidden></p>
+
+    <section class="kpis" aria-label="Totals">
+      <div class="tile"><span class="label">Spend</span><span class="value" id="kpi-spend">–</span><span class="sub" id="kpi-spend-sub"></span></div>
+      <div class="tile"><span class="label">Runs</span><span class="value" id="kpi-runs">–</span><span class="sub" id="kpi-runs-sub"></span></div>
+      <div class="tile"><span class="label">Model calls</span><span class="value" id="kpi-calls">–</span><span class="sub" id="kpi-calls-sub"></span></div>
+      <div class="tile"><span class="label">Failed runs</span><span class="value" id="kpi-errors">–</span><span class="sub" id="kpi-errors-sub"></span></div>
+    </section>
+
+    <section class="card wide">
+      <h2>Spend per day</h2>
+      <div class="chart" id="chart-days"></div>
+      <details class="table-view">
+        <summary>Show as table</summary>
+        <table id="table-days"><thead><tr><th>Day</th><th class="num">Calls</th><th class="num">Spend</th></tr></thead><tbody></tbody></table>
+      </details>
+    </section>
+
+    <div class="pair">
+      <section class="card">
+        <h2>Spend by model</h2>
+        <div class="bars" id="chart-models"></div>
+      </section>
+      <section class="card">
+        <h2>Spend by chain</h2>
+        <div class="bars" id="chart-chains"></div>
+      </section>
+    </div>
+
+    <section class="card wide">
+      <h2>Recent runs</h2>
+      <div class="table-wrap">
+        <table id="table-runs" class="runs">
+          <thead><tr><th>Status</th><th>Chain</th><th>Started</th><th class="num">Duration</th><th class="num">Tokens</th><th class="num">Cost</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="empty" id="runs-empty" hidden>No runs in this period.</p>
+      <button type="button" class="more" id="runs-more" hidden>Show more</button>
+    </section>
+
+    <section class="card wide" id="detail" hidden>
+      <div class="detail-head">
+        <h2 id="detail-title">Run</h2>
+        <button type="button" id="detail-close">Close</button>
+      </div>
+      <p class="detail-meta" id="detail-meta"></p>
+      <p class="detail-error" id="detail-error" hidden></p>
+      <h3>Steps</h3>
+      <div class="table-wrap">
+        <table id="table-steps"><thead><tr><th>#</th><th>Step</th><th>Status</th><th class="num">Duration</th><th class="num">Tokens</th><th class="num">Cost</th></tr></thead><tbody></tbody></table>
+      </div>
+      <h3 id="detail-children-head" hidden>Nested runs</h3>
+      <ul class="children" id="detail-children" hidden></ul>
+      <h3>Model calls</h3>
+      <div class="table-wrap">
+        <table id="table-calls"><thead><tr><th>Step</th><th>Model</th><th>Status</th><th class="num">Duration</th><th class="num">In / out tokens</th><th class="num">Cached</th><th class="num">Cost</th></tr></thead><tbody></tbody></table>
+      </div>
+    </section>
+  </main>
+
+  <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+</body>
+</html>

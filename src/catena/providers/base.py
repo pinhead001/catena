@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import functools
 import json
+import time
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import nullcontext
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from catena import telemetry
+from catena import events, telemetry
 from catena.batch import BatchItemError, wait_until
 from catena.budget import BudgetExceededError, budget, charge_budgets, check_budgets
 from catena.models import Message, Response, StreamChunk, Usage
@@ -44,14 +45,22 @@ def _metered_complete(
             return await complete(self, messages, **kwargs)
         check_budgets()
         attributes = telemetry.model_call_attributes(self, kwargs, stream=False)
+        model = attributes[telemetry.REQUEST_MODEL]
+        started = time.time()
         token = _metering.set(True)
         try:
-            with telemetry.span(f"chat {attributes[telemetry.REQUEST_MODEL]}", attributes) as span:
+            with telemetry.span(f"chat {model}", attributes) as span:
                 response = await complete(self, messages, **kwargs)
                 telemetry.record_response(span, response)
+        except Exception as e:
+            events.call_event(self, model, started, status="error", error=_describe(e))
+            raise
         finally:
             _metering.reset(token)
         charge_budgets(response.usage.cost_usd)
+        events.call_event(
+            self, response.model or model, started, status="ok", usage=response.usage
+        )
         return response
 
     return metered
@@ -68,7 +77,9 @@ def _metered_stream(
     ) -> AsyncIterator[StreamChunk]:
         check_budgets()
         attributes = telemetry.model_call_attributes(self, kwargs, stream=True)
-        span = telemetry.start_span(f"chat {attributes[telemetry.REQUEST_MODEL]}", attributes)
+        model = attributes[telemetry.REQUEST_MODEL]
+        span = telemetry.start_span(f"chat {model}", attributes)
+        started = time.time()
         error: BaseException | None = None
         try:
             async for chunk in stream(self, messages, **kwargs):
@@ -79,18 +90,30 @@ def _metered_stream(
                     charge_budgets(chunk.usage.cost_usd)
                     if chunk.response is not None:
                         telemetry.record_response(span, chunk.response)
+                        model = chunk.response.model or model
                     else:
                         telemetry.set_usage(span, chunk.usage)
+                    events.call_event(
+                        self, model, started, status="ok", usage=chunk.usage, stream=True
+                    )
                 yield chunk
         except GeneratorExit:
             raise  # the caller stopped reading early: not a failure
         except BaseException as e:
             error = e
+            if isinstance(e, Exception):
+                events.call_event(
+                    self, model, started, status="error", error=_describe(e), stream=True
+                )
             raise
         finally:
             telemetry.end_span(span, error)
 
     return metered
+
+
+def _describe(error: BaseException) -> str:
+    return f"{type(error).__name__}: {error}" if str(error) else type(error).__name__
 
 
 class Provider(ABC):
@@ -360,6 +383,17 @@ class Provider(ABC):
         )
         results = await self._batch_results(batch_id)
         charge_budgets(sum(r.usage.cost_usd for r in results if isinstance(r, Response)))
+        now = time.time()
+        for result in results:
+            if isinstance(result, Response):
+                events.call_event(
+                    self, result.model, now, status="ok", usage=result.usage, batch=True
+                )
+            else:
+                model = getattr(self, "default_model", "unknown")
+                events.call_event(
+                    self, model, now, status="error", error=str(result), batch=True
+                )
         return results
 
     async def _submit_batch(self, requests: list[list[Message]], kwargs: dict[str, Any]) -> str:

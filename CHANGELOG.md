@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.6.0
+
+### Added
+
+- **Run history**: `catena.store.RunStore().record()` keeps every chain run,
+  step and model call (status, timing, tokens, cost; never prompts or
+  replies) in a local SQLite file, with `summary()`, `runs()`, `run()` and
+  `costs(by=...)` to read it back. Nested runs keep their parent.
+- **`catena dashboard`**: a local web page over the run store: spend, runs,
+  calls and failure rate; spend per day, by model and by chain; recent runs
+  with each run's steps and model calls. Standard library only, works
+  offline, light and dark. Listens on 127.0.0.1 and reads the store
+  read-only.
+- **`catena` command**: `catena dashboard`, `catena runs` and `catena costs`.
+- **Run events**: `catena.events.add_listener()` for your own listeners on
+  run start and end, step end and model call end.
+- **`iter_parallel`**: yields `(index, result)` as runs finish.
+
+### Changed
+
+- `map_parallel` runs a fixed pool of workers that read inputs as they free
+  up, instead of a task per input. Inputs can be any iterable or async
+  iterable (a generator over a million rows runs in constant memory), and
+  results are buffered only as far as `max_concurrency`.
+
 ## 0.5.0
 
 ### Added

@@ -34,6 +34,7 @@ print(f"Cost: ${result.usage.cost_usd:.4f}")
 - **Parallel execution** - Process many inputs concurrently, or as half-price batch jobs
 - **Composable** - Chain chains together with `>>`
 - **Observable** - Trace every step's time, tokens and cost; export to OpenTelemetry
+- **Dashboard** - Keep a local history of runs and spend; browse it with `catena dashboard`
 - **Tools** - Turn a function into a tool; one call runs the whole tool loop
 - **Structured output** - Typed responses validated against a Pydantic model
 - **Any model** - OpenAI, Anthropic, or anything with an `llm` plugin
@@ -119,6 +120,15 @@ One failed document raises and stops the rest. To keep what succeeded, ask for f
 ```python
 results = await map_parallel(summarize_chain, documents, return_exceptions=True)
 failed = [r for r in results if isinstance(r, Exception)]
+```
+
+Inputs can be any iterable or async iterable, read only as workers free up. For results as they finish, without holding them all, use `iter_parallel`:
+
+```python
+from catena.parallel import iter_parallel
+
+async for index, result in iter_parallel(summarize_chain, read_rows("docs.csv")):
+    save(index, result.text)
 ```
 
 ### Batch Processing
@@ -255,6 +265,19 @@ Or send every run, step, model call and tool call to any OpenTelemetry backend, 
 from catena import telemetry
 
 telemetry.instrument()  # after setting up the OpenTelemetry SDK and an exporter
+```
+
+Or keep a local history of every run, step and model call, and browse it:
+
+```python
+from catena.store import RunStore
+
+RunStore().record()  # to .catena/runs.db; never stores prompts or replies
+```
+
+```bash
+catena dashboard --open    # spend per day, by model and chain, failures, run details
+catena costs --by model    # or: catena runs --failed
 ```
 
 For one-off callbacks, hook an event directly:
