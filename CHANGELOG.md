@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 ### Added
 
@@ -40,6 +40,10 @@
 
 ### Changed (may affect existing code)
 
+- Minimum SDK versions are now `openai>=1.55.3` and `anthropic>=0.64.0`. The
+  old minimums (1.0.0 and 0.18.0) crash on startup with current `httpx`, and
+  lack APIs Catena now uses (`max_completion_tokens`, Message Batches, the
+  1-hour cache-write breakdown).
 - The OpenAI provider defaults to `gpt-6.2-sol` (was `gpt-4o`).
 - `max_tokens` goes to OpenAI as `max_completion_tokens`; reasoning models
   reject `max_tokens`. Servers set with `base_url` (Ollama, vLLM) still get

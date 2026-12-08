@@ -9,7 +9,7 @@ from catena.providers.base import Provider
 from catena.structured import StructuredOutputError, StructuredResponse
 from catena.tools import Tool, ToolLoopError, ToolRun, tool
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 __all__ = [
     "Budget",
     "BudgetExceededError",
