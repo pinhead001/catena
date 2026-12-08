@@ -269,7 +269,7 @@ def test_built_in_providers_are_metered():
     classes = [OpenAIProvider, AnthropicProvider]
     try:
         from catena.providers import LLMProvider
-    except ImportError:  # llm needs Python 3.11+
+    except ImportError:  # the llm extra is optional
         pass
     else:
         classes.append(LLMProvider)

@@ -51,7 +51,7 @@ def llm(model: str | None = None, **kwargs: Any) -> Provider:
     """Create a provider for any model the `llm` library can reach.
 
     `model` is any id from `llm models` (default: your `llm models default`);
-    `key` overrides the key from llm's key store. Needs Python 3.11+.
+    `key` overrides the key from llm's key store.
     """
     from catena.providers._llm import LLMProvider
 

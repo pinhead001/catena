@@ -106,7 +106,7 @@ class Step:
                 return await self.func(attempt_ctx)
             except Exception as e:
                 last_error: Exception = e
-                if isinstance(e, asyncio.TimeoutError) and self.config.timeout is not None:
+                if isinstance(e, TimeoutError) and self.config.timeout is not None:
                     last_error = TimeoutError(
                         f"Step '{self.config.name}' timed out after {self.config.timeout}s"
                     )

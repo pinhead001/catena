@@ -47,7 +47,7 @@ pip install catena-ai
 pip install "catena-ai[openai]"
 pip install "catena-ai[anthropic]"
 pip install "catena-ai[structured]"  # Pydantic, for structured output
-pip install "catena-ai[llm]"         # any model with an `llm` plugin (Python 3.11+)
+pip install "catena-ai[llm]"         # any model with an `llm` plugin
 pip install "catena-ai[otel]"        # OpenTelemetry tracing
 pip install "catena-ai[all]"
 ```
@@ -373,7 +373,7 @@ async def answer(ctx: Context) -> Context:
 
 ### Any Model, via `llm`
 
-[`llm`](https://llm.datasette.io) reaches dozens of hosted and local models through plugins. `providers.llm()` puts all of them behind Catena's chains, retries, cost tracking and caching. Requires `pip install "catena-ai[llm]"` and Python 3.11 or newer.
+[`llm`](https://llm.datasette.io) reaches dozens of hosted and local models through plugins. `providers.llm()` puts all of them behind Catena's chains, retries, cost tracking and caching. Requires `pip install "catena-ai[llm]"`.
 
 ```python
 # One-time setup, on the command line:
@@ -516,7 +516,7 @@ provider = provider.cached(cache: Cache, ttl: float = None)
 pip install -e ".[dev,all]"
 python -m ruff check . && python -m mypy src && python -m pytest
 
-pip install -e ".[docs]"   # Python 3.11+
+pip install -e ".[docs]"
 zensical serve             # docs preview at http://localhost:8000
 ```
 
