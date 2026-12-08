@@ -40,6 +40,9 @@
 
 ### Changed (may affect existing code)
 
+- **Python 3.11 or newer is required.** Python 3.10 reached end of life in
+  October 2026. The `llm` and `docs` extras no longer need a Python-version
+  marker, and `Role` is now a `StrEnum`, so `str(Role.USER)` is `"user"`.
 - Minimum SDK versions are now `openai>=1.55.3` and `anthropic>=0.64.0`. The
   old minimums (1.0.0 and 0.18.0) crash on startup with current `httpx`, and
   lack APIs Catena now uses (`max_completion_tokens`, Message Batches, the

@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import logging
 from dataclasses import asdict, dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 logger = logging.getLogger("catena")
 
 
-class Role(str, Enum):
+class Role(StrEnum):
     """Message role."""
 
     SYSTEM = "system"

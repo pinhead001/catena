@@ -62,7 +62,7 @@ Notes for current Claude models:
 
 ## Any model, via `llm`
 
-[`llm`](https://llm.datasette.io) reaches dozens of hosted and local models through plugins. `providers.llm()` puts all of them behind Catena. Requires `pip install "catena-ai[llm]"` and Python 3.11 or newer.
+[`llm`](https://llm.datasette.io) reaches dozens of hosted and local models through plugins. `providers.llm()` puts all of them behind Catena. Requires `pip install "catena-ai[llm]"`.
 
 ```bash
 llm keys set openai            # or: llm install llm-ollama, llm-gemini, ...

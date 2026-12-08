@@ -45,7 +45,7 @@ class LLMProvider(Provider):
             import llm
         except ImportError:
             raise ImportError(
-                "llm package not installed (it needs Python 3.11+). "
+                "llm package not installed. "
                 'Install with: pip install "catena-ai[llm]"'
             ) from None
 
