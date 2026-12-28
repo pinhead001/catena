@@ -12,7 +12,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, TypeVar, overload
 
-from catena import telemetry
+from catena import events, telemetry
 from catena.budget import BudgetExceededError, budget
 from catena.context import Context
 from catena.models import Message
@@ -270,18 +270,20 @@ class Chain:
         attributes = {telemetry.OPERATION: "invoke_workflow", telemetry.WORKFLOW_NAME: self.name}
         try:
             with (
+                events.run_scope(self.name) as run_event,
                 telemetry.span(f"invoke_workflow {self.name}", attributes) as span,
                 budget(max_cost_usd) if max_cost_usd is not None else nullcontext(),
             ):
                 try:
-                    for step in self.steps:
+                    for index, step in enumerate(self.steps):
                         try:
-                            ctx = await self._run_step(step, ctx)
+                            ctx = await self._run_step(step, ctx, index)
                         except BudgetExceededError as e:
                             e.context = e.context or ctx
                             raise
                 finally:
-                    telemetry.set_usage(span, ctx.usage - start_usage)
+                    run_event.usage = ctx.usage - start_usage
+                    telemetry.set_usage(span, run_event.usage)
         finally:
             # Also after a failure, with the context as the last good step left it.
             for observer in self._observers:
@@ -289,7 +291,7 @@ class Chain:
 
         return ctx
 
-    async def _run_step(self, step: Step, ctx: Context) -> Context:
+    async def _run_step(self, step: Step, ctx: Context, index: int = 0) -> Context:
         name = step.config.name
         await self._emit("before_step", name, ctx)
         for observer in self._observers:
@@ -297,10 +299,14 @@ class Chain:
         start = time.perf_counter()
 
         try:
-            with telemetry.span(f"step {name}", {telemetry.STEP_NAME: name}) as span:
+            with (
+                events.step_scope(index, name) as step_event,
+                telemetry.span(f"step {name}", {telemetry.STEP_NAME: name}) as span,
+            ):
                 result = await step.execute(ctx)
                 if isinstance(result, Context):
-                    telemetry.set_usage(span, result.usage - ctx.usage)
+                    step_event.usage = result.usage - ctx.usage
+                    telemetry.set_usage(span, step_event.usage)
         except Exception as e:
             await self._emit("on_error", name, e, ctx)
             for observer in self._observers:

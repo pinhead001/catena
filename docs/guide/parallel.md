@@ -12,7 +12,24 @@ for result in results:
 print(f"${sum(r.usage.cost_usd for r in results):.2f}")
 ```
 
-Inputs can be strings, message lists or contexts, as for `chain.run()`.
+Inputs can be strings, message lists or contexts, as for `chain.run()`, in any
+iterable or async iterable. They are read as workers free up, so a generator
+over a million rows never holds them all in memory.
+
+## Results as they finish
+
+`iter_parallel` yields `(index, result)` pairs in the order runs finish, so
+you can save each result as it comes instead of holding them all:
+
+```python
+from catena.parallel import iter_parallel
+
+async for index, result in iter_parallel(summarize, read_rows("docs.csv")):
+    save(index, result.text)
+```
+
+It reads ahead only as far as `max_concurrency`, and leaving the loop early
+cancels the runs still going.
 
 ## When one fails
 

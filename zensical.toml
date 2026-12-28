@@ -26,6 +26,7 @@ nav = [
     { "Observability" = "guide/observability.md" },
     { "Parallel runs" = "guide/parallel.md" },
     { "Batch processing" = "guide/batches.md" },
+    { "Run history and dashboard" = "guide/dashboard.md" },
   ] },
   { "API reference" = [
     { "Chain and steps" = "reference/chain.md" },
@@ -39,6 +40,7 @@ nav = [
     { "Telemetry" = "reference/telemetry.md" },
     { "Parallel" = "reference/parallel.md" },
     { "Batch processing" = "reference/batch.md" },
+    { "Run store and events" = "reference/store.md" },
   ] },
   { "Changelog" = "changelog.md" },
 ]
