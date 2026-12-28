@@ -42,6 +42,7 @@ nav = [
     { "Batch processing" = "reference/batch.md" },
     { "Run store and events" = "reference/store.md" },
   ] },
+  { "Design notes" = "design.md" },
   { "Changelog" = "changelog.md" },
 ]
 

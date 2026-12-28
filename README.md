@@ -41,6 +41,10 @@ print(f"Cost: ${result.usage.cost_usd:.4f}")
 - **Structured output** - Typed responses validated against a Pydantic model
 - **Any model** - OpenAI, Anthropic, or anything with an `llm` plugin
 
+![The Catena dashboard: spend per day, by model and by chain, and recent runs (demo data)](https://raw.githubusercontent.com/pinhead001/catena/HEAD/docs/assets/dashboard.png)
+
+*`catena dashboard`, showing demo data. For how Catena works and why, see the [design notes](https://github.com/pinhead001/catena/blob/HEAD/docs/design.md).*
+
 ## Installation
 
 ```bash

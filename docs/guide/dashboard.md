@@ -17,8 +17,11 @@ $ catena dashboard --open
 Catena dashboard: http://127.0.0.1:8321  (reading .catena/runs.db; Ctrl+C to stop)
 ```
 
-The store keeps names, timing, status, token counts and cost. It never keeps
-prompts or replies.
+![The dashboard, showing demo data](../assets/dashboard.png)
+
+The store keeps names, timing, status, token counts, cost and error messages.
+It has no place for prompts or replies, but a provider's error message can
+quote part of your input.
 
 ## What gets recorded
 

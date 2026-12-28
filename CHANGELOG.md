@@ -16,14 +16,15 @@
 - **`catena` command**: `catena dashboard`, `catena runs` and `catena costs`.
 - **Run events**: `catena.events.add_listener()` for your own listeners on
   run start and end, step end and model call end.
-- **`iter_parallel`**: yields `(index, result)` as runs finish.
+- **`iter_parallel`**: yields `(index, result)` as runs finish, buffering at
+  most `max_concurrency` results, so memory stays flat however many inputs.
 
 ### Changed
 
 - `map_parallel` runs a fixed pool of workers that read inputs as they free
   up, instead of a task per input. Inputs can be any iterable or async
-  iterable (a generator over a million rows runs in constant memory), and
-  results are buffered only as far as `max_concurrency`.
+  iterable. It still returns every result in a list; use `iter_parallel` for
+  jobs too large to hold in memory.
 
 ## 0.5.0
 
