@@ -1,6 +1,7 @@
 """Tests for provider implementations, using mocked SDK clients."""
 
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 
 import anthropic as anthropic_module
@@ -984,3 +985,60 @@ async def test_openai_refusal_is_kept_in_metadata(monkeypatch):
 
     assert response.content == ""
     assert response.metadata["refusal"] == "I can't help."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("base_url", "max_tokens_name"),
+    [
+        ("https://api.openai.com/v1/", "max_completion_tokens"),
+        ("https://example.openai.azure.com/openai/", "max_tokens"),
+    ],
+)
+async def test_openai_provider_uses_the_client_it_is_given(base_url, max_tokens_name):
+    sent: dict[str, Any] = {}
+
+    async def create(**kwargs):
+        sent.update(kwargs)
+        message = SimpleNamespace(content="Hi", tool_calls=None)
+        choice = SimpleNamespace(message=message, finish_reason="stop")
+        return SimpleNamespace(choices=[choice], usage=None)
+
+    client = SimpleNamespace(
+        base_url=base_url, chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+    )
+    response = await OpenAIProvider(client=client, model="my-deployment").complete(
+        [Message.user("Hello")], max_tokens=50
+    )
+
+    assert response.content == "Hi"
+    assert sent["model"] == "my-deployment"
+    assert sent[max_tokens_name] == 50
+
+
+@pytest.mark.asyncio
+async def test_anthropic_provider_uses_the_client_it_is_given():
+    async def create(**kwargs):
+        return SimpleNamespace(
+            content=[SimpleNamespace(type="text", text="Hi")],
+            stop_reason="end_turn",
+            usage=SimpleNamespace(input_tokens=1, output_tokens=1),
+        )
+
+    client = SimpleNamespace(messages=SimpleNamespace(create=create))
+    response = await AnthropicProvider(client=client).complete([Message.user("Hello")])
+
+    assert response.content == "Hi"
+
+
+@pytest.mark.parametrize(
+    ("provider", "options"),
+    [
+        (OpenAIProvider, {"api_key": "k"}),
+        (OpenAIProvider, {"base_url": "http://localhost"}),
+        (AnthropicProvider, {"api_key": "k"}),
+    ],
+)
+def test_client_cannot_be_combined_with_the_options_it_replaces(provider, options):
+    with pytest.raises(ValueError, match="client"):
+        provider(client=SimpleNamespace(base_url=""), **options)

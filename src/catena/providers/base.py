@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 import time
@@ -14,7 +15,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from catena import events, telemetry
 from catena.batch import BatchItemError, wait_until
 from catena.budget import BudgetExceededError, budget, charge_budgets, check_budgets
-from catena.models import Message, Response, StreamChunk, Usage
+from catena.models import Message, Response, StreamChunk, Usage, calculate_cost
 from catena.structured import (
     StructuredOutputError,
     StructuredResponse,
@@ -52,8 +53,8 @@ def _metered_complete(
             with telemetry.span(f"chat {model}", attributes) as span:
                 response = await complete(self, messages, **kwargs)
                 telemetry.record_response(span, response)
-        except Exception as e:
-            events.call_event(self, model, started, status="error", error=_describe(e))
+        except BaseException as e:
+            _record_failure(self, model, started, e, messages, kwargs)
             raise
         finally:
             _metering.reset(token)
@@ -79,10 +80,14 @@ def _metered_stream(
         span = telemetry.start_span(f"chat {model}", attributes)
         started = time.time()
         error: BaseException | None = None
+        received = 0  # characters of reply so far
+        finished = False
         try:
             async for chunk in stream(self, messages, **kwargs):
                 # A stream that wraps another passes the same final chunk through:
                 # charge it once.
+                received += len(chunk.delta)
+                finished = finished or chunk.done
                 if chunk.done and chunk.usage and not chunk.__dict__.get("_catena_charged"):
                     chunk.__dict__["_catena_charged"] = True
                     charge_budgets(chunk.usage.cost_usd)
@@ -99,15 +104,71 @@ def _metered_stream(
             raise  # the caller stopped reading early: not a failure
         except BaseException as e:
             error = e
-            if isinstance(e, Exception):
-                events.call_event(
-                    self, model, started, status="error", error=_describe(e), stream=True
-                )
+            if not (finished and _cut_off(e)):  # a finished reply is already recorded
+                _record_failure(self, model, started, e, messages, kwargs, received, stream=True)
             raise
         finally:
             telemetry.end_span(span, error)
 
     return metered
+
+
+_CHARS_PER_TOKEN = 4  # a rough average for English text
+
+
+def _cut_off(error: BaseException) -> bool:
+    """Whether a call was stopped while the provider may still have been working on it."""
+    return (
+        isinstance(error, (asyncio.CancelledError, TimeoutError))
+        # What the OpenAI and Anthropic SDKs raise when a request times out.
+        or type(error).__name__ == "APITimeoutError"
+    )
+
+
+def _estimated_usage(
+    model: str, messages: list[Message], system: str | None, received: int
+) -> Usage:
+    """Usage of a call that never reported any, from the length of its text."""
+    prompt = len(system or "") + sum(
+        len(m.content) + sum(len(str(tc.arguments)) for tc in m.tool_calls or []) for m in messages
+    )
+    input_tokens = prompt // _CHARS_PER_TOKEN
+    output_tokens = received // _CHARS_PER_TOKEN
+    return Usage(input_tokens, output_tokens, calculate_cost(model, input_tokens, output_tokens))
+
+
+def _record_failure(
+    provider: Provider,
+    model: str,
+    started: float,
+    error: BaseException,
+    messages: list[Message],
+    kwargs: dict[str, Any],
+    received: int = 0,
+    *,
+    stream: bool = False,
+) -> None:
+    """Report a failed call. One that was cut off may still be billed: charge an estimate."""
+    if not _cut_off(error):
+        if isinstance(error, Exception):
+            events.call_event(
+                provider, model, started, status="error", error=_describe(error), stream=stream
+            )
+        return
+    if error.__dict__.get("_catena_charged"):  # by the provider this one wraps
+        return
+    error.__dict__["_catena_charged"] = True
+    usage = _estimated_usage(model, messages, kwargs.get("system"), received)
+    charge_budgets(usage.cost_usd)
+    events.call_event(
+        provider,
+        model,
+        started,
+        status="error",
+        error=f"Cut off before the reply finished ({_describe(error)}); usage is estimated",
+        usage=usage,
+        stream=stream,
+    )
 
 
 def _describe(error: BaseException) -> str:

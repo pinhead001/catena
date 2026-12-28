@@ -18,7 +18,9 @@ A call's cost is only known once the reply arrives. Catena checks the budget bef
 
 Budgets live in a `ContextVar`, so they reach every call made inside a block, including calls in other tasks, without being passed around. Steps never retry `BudgetExceededError`, because trying again can only spend more.
 
-**Known gap:** a call cancelled by a step timeout is not charged and does not appear in the run history, because no usage ever comes back. The provider may still bill for it.
+A call cut off by a timeout or cancellation never reports its usage, but the provider may still bill for it. Catena charges an estimate, at four characters per token, for the prompt and any text already streamed, and marks the call as estimated in the run history.
+
+**Known gap:** that estimate leaves out a reply the model was still writing, including its thinking, because nothing says how long it was. A stream the caller stops reading early is not charged at all.
 
 ## Metering wraps every provider automatically
 

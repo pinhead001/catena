@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 import time
@@ -13,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from catena import Chain, Context, Provider, Response, StreamChunk, Usage, events
+from catena import Chain, Context, Message, Provider, Response, StreamChunk, Usage, events
 from catena.store import RunStore
 
 
@@ -165,6 +166,33 @@ async def test_store_records_failures(store: RunStore) -> None:
     summary = store.summary()
     assert summary["failed_runs"] == 1 and summary["failed_calls"] == 1
     assert summary["error_rate"] == 1.0
+
+
+@pytest.mark.asyncio
+async def test_store_records_a_call_cut_off_by_a_step_timeout(store: RunStore) -> None:
+    class Hangs(Provider):
+        default_model = "claude-opus-5-5"
+
+        async def complete(self, messages, **kwargs):  # type: ignore[no-untyped-def]
+            await asyncio.sleep(30)
+
+        async def stream(self, messages, **kwargs):  # type: ignore[no-untyped-def]
+            yield
+
+    chain = Chain(name="slow")
+
+    @chain.step(retries=0, timeout=0.01)
+    async def ask(ctx: Context) -> Context:
+        ctx.add_response(await Hangs().complete([Message.user("x" * 4000)]))
+        return ctx
+
+    with pytest.raises(TimeoutError):
+        await chain.run("go")
+
+    [call] = store.run(store.runs()[0]["id"])["calls"]  # type: ignore[index]
+    assert (call["step"], call["status"], call["input_tokens"]) == ("ask", "error", 1000)
+    assert call["cost_usd"] == pytest.approx(0.004)
+    assert "estimated" in call["error"]
 
 
 @pytest.mark.asyncio

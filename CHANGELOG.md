@@ -18,6 +18,8 @@
   run start and end, step end and model call end.
 - **`iter_parallel`**: yields `(index, result)` as runs finish, buffering at
   most `max_concurrency` results, so memory stays flat however many inputs.
+- **`client=`** on the OpenAI and Anthropic providers: bring your own SDK
+  client, for Azure OpenAI or custom timeouts, retries and HTTP settings.
 
 ### Changed
 
@@ -25,6 +27,13 @@
   up, instead of a task per input. Inputs can be any iterable or async
   iterable. It still returns every result in a list; use `iter_parallel` for
   jobs too large to hold in memory.
+
+### Fixed
+
+- A model call cut off by a timeout or cancellation now counts towards
+  budgets and appears in the run history. The provider reports no usage for
+  it, so its prompt and any text already streamed are charged as an estimate.
+  Before, a step that kept timing out could spend past its budget.
 
 ## 0.5.0
 
