@@ -35,9 +35,7 @@ class FakeProvider(Provider):
         )
 
     async def stream(self, messages, **kwargs):  # type: ignore[no-untyped-def]
-        response = Response(
-            content="ok", model=self.default_model, usage=Usage(10, 5, self.cost)
-        )
+        response = Response(content="ok", model=self.default_model, usage=Usage(10, 5, self.cost))
         yield StreamChunk(delta="ok")
         yield StreamChunk(done=True, usage=response.usage, response=response)
 

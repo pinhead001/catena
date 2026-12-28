@@ -24,10 +24,10 @@ result = await provider.complete_structured(
     retries=2,
 )
 
-result.output.amount     # 1200.5
-result.output.due_date   # datetime.date(2026, 10, 1)
-result.attempts          # how many calls it took
-result.usage.cost_usd    # total across all attempts
+result.output.amount  # 1200.5
+result.output.due_date  # datetime.date(2026, 10, 1)
+result.attempts  # how many calls it took
+result.usage.cost_usd  # total across all attempts
 ```
 
 If the output doesn't validate, the model gets its own answer back with the validation error and tries again, up to `retries` more times. After that, [`StructuredOutputError`](../reference/structured.md#catena.structured.StructuredOutputError) is raised; its `raw_output` and `usage` say what the model last sent and what the attempts cost.
@@ -47,7 +47,7 @@ class Tags(RootModel[list[str]]):
 
 
 result = await provider.complete_structured(messages, schema=Tags)
-result.output.root   # ["billing", "urgent"]
+result.output.root  # ["billing", "urgent"]
 ```
 
 ## Tips

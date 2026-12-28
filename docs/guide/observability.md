@@ -35,10 +35,26 @@ traces.to_dict()
 ```
 
 ```python
-[{"chain": "my-chain", "duration_ms": 3544.2, "success": True,
-  "total_tokens": 3208, "total_cost_usd": 0.0175,
-  "steps": [{"name": "draft", "duration_ms": 2341.0, "success": True,
-             "error": None, "tokens": 1520, "cost_usd": 0.0091}, ...]}]
+[
+    {
+        "chain": "my-chain",
+        "duration_ms": 3544.2,
+        "success": True,
+        "total_tokens": 3208,
+        "total_cost_usd": 0.0175,
+        "steps": [
+            {
+                "name": "draft",
+                "duration_ms": 2341.0,
+                "success": True,
+                "error": None,
+                "tokens": 1520,
+                "cost_usd": 0.0091,
+            },
+            ...,
+        ],
+    }
+]
 ```
 
 Runs that overlap, such as under [`map_parallel`](parallel.md), each get their own trace. A trace's total covers only what that run added, even when it continues an earlier context.
@@ -90,6 +106,7 @@ Subclass [`Observer`](../reference/observe.md#catena.middleware.observe.Observer
 
 ```python
 from catena.middleware import Observer
+
 
 class MetricsObserver(Observer):
     def on_chain_start(self, chain_name, ctx=None): ...

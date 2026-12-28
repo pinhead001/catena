@@ -12,10 +12,12 @@ from catena import Chain, Context, providers
 provider = providers.openai()
 chain = Chain(name="support")
 
+
 @chain.step()
 async def answer(ctx: Context) -> Context:
     ctx.add_response(await provider.complete(ctx.messages))
     return ctx
+
 
 @chain.step()
 def tag(ctx: Context) -> Context:
@@ -44,7 +46,7 @@ Helpers:
 ## Running a chain
 
 ```python
-result = await chain.run("A question")              # a string becomes a user message
+result = await chain.run("A question")  # a string becomes a user message
 result = await chain.run([Message.system("..."), Message.user("...")])
 result = await chain.run("Follow-up", context=result)  # continue an earlier run
 ```
@@ -84,8 +86,10 @@ Run code before or after every step, or when one fails:
 @chain.on("before_step")
 def started(name, ctx): ...
 
+
 @chain.on("after_step")
 def finished(name, ctx, duration): ...
+
 
 @chain.on("on_error")
 def failed(name, error, ctx): ...
@@ -111,10 +115,12 @@ To share a step between chains, define it with the standalone `@step` decorator 
 ```python
 from catena import step
 
+
 @step(retries=1, timeout=60)
 async def summarize(ctx: Context) -> Context:
     ctx.add_response(await provider.complete(ctx.messages, system="Summarize."))
     return ctx
+
 
 reports.add_step(summarize)
 digests.add_step(summarize)

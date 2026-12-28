@@ -44,10 +44,10 @@ run = await provider.run_tools(
     tools=[get_weather],
 )
 
-run.content         # "It's 22 degrees and sunny in Tokyo."
-run.turns           # 2: one call to ask for the tool, one to answer
+run.content  # "It's 22 degrees and sunny in Tokyo."
+run.turns  # 2: one call to ask for the tool, one to answer
 run.usage.cost_usd  # total across both
-run.messages        # the whole exchange, tool calls and results included
+run.messages  # the whole exchange, tool calls and results included
 ```
 
 - A tool that raises is reported to the model as an error, so it can recover or explain.

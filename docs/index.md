@@ -10,10 +10,12 @@ from catena import Chain, Context, providers
 provider = providers.anthropic()
 chain = Chain()
 
+
 @chain.step(retries=3, timeout=60)
 async def answer(ctx: Context) -> Context:
     ctx.add_response(await provider.complete(ctx.messages))
     return ctx
+
 
 result = await chain.run("Explain vector databases in two sentences.")
 print(result.text)
