@@ -21,7 +21,7 @@ provider = providers.openai().cached(cache)
 
 await chain.run("What is 2+2?")  # calls the API
 await chain.run("What is 2+2?")  # answered from the cache, $0
-cache.hit_rate                   # 0.5
+cache.hit_rate  # 0.5
 ```
 
 A call is served from the cache only when everything that shapes the answer matches: messages, model, system prompt, tools, schema and options. Tool loops and structured output are cached too, since they are built on `complete()`; streaming is not. A cached response has `response.metadata["cached"] == True`.
@@ -49,8 +49,8 @@ Each step of a chain, each turn of a tool loop and each structured-output retry 
 **Anthropic** needs it turned on:
 
 ```python
-provider = providers.anthropic(prompt_cache=True)   # entries last 5 minutes from last use
-provider = providers.anthropic(prompt_cache="1h")   # for gaps of 5 to 60 minutes between calls
+provider = providers.anthropic(prompt_cache=True)  # entries last 5 minutes from last use
+provider = providers.anthropic(prompt_cache="1h")  # for gaps of 5 to 60 minutes between calls
 await provider.complete(messages, prompt_cache=False)  # or decide per call
 ```
 
@@ -69,9 +69,9 @@ To keep hits coming, keep the start of the prompt stable: the same tools in the 
 
 ```python
 response = await provider.complete(messages)
-response.usage.input_tokens       # the whole prompt
+response.usage.input_tokens  # the whole prompt
 response.usage.cache_read_tokens  # the part reread from the cache
-response.usage.cache_write_tokens # the part written to it
+response.usage.cache_write_tokens  # the part written to it
 ```
 
 In a healthy loop, `cache_read_tokens` grows call by call and `cache_write_tokens` stays small: just the latest turn. [Cost](cost-tracking.md) accounts for both.

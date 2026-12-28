@@ -281,7 +281,7 @@ async def test_openai_batch_uploads_jsonl_and_returns_results_in_order(monkeypat
     assert isinstance(responses[2], BatchItemError)
     assert not responses[2].retryable and "bad input" in str(responses[2])
 
-    (file, purpose), = client.uploads
+    ((file, purpose),) = client.uploads
     assert purpose == "batch"
     lines = [json.loads(line) for line in file[1].decode().splitlines()]
     assert [line["custom_id"] for line in lines] == ["req-0", "req-1", "req-2"]

@@ -78,9 +78,7 @@ def scripted():
 
 
 def _roles_and_text(prompt: Any) -> list[tuple[str, str]]:
-    return [
-        (m.role, "".join(getattr(p, "text", "") for p in m.parts)) for m in prompt.messages
-    ]
+    return [(m.role, "".join(getattr(p, "text", "") for p in m.parts)) for m in prompt.messages]
 
 
 def test_unknown_model_fails_at_construction(scripted):

@@ -61,7 +61,7 @@ The table is checked by hand; prices change. A model that isn't in it is tracked
 ```python
 from catena.models import set_price
 
-set_price("my-model", 0.50, 1.50)   # USD per million input / output tokens
+set_price("my-model", 0.50, 1.50)  # USD per million input / output tokens
 set_price("my-model", 0.50, 1.50, cached_input_per_million=0.05)
 ```
 

@@ -13,11 +13,13 @@ from catena import providers
 provider = providers.openai()  # gpt-6.2-sol
 chain = Chain()
 
+
 @chain.step()
 async def analyze(ctx: Context) -> Context:
     response = await provider.complete(ctx.messages)
     ctx.add_response(response)
     return ctx
+
 
 result = await chain.run("Explain quantum computing")
 print(result.text)
@@ -68,6 +70,7 @@ import asyncio
 from catena import Chain, Context
 from catena import providers
 
+
 async def main():
     provider = providers.openai()
     chain = Chain()
@@ -80,6 +83,7 @@ async def main():
 
     result = await chain.run("Hello, world!")
     print(result.text)
+
 
 asyncio.run(main())
 ```
@@ -105,11 +109,7 @@ result = await pipeline.run("Write about AI safety")
 from catena.parallel import map_parallel
 
 # Process 100 documents with 10 concurrent workers
-results = await map_parallel(
-    summarize_chain,
-    documents,
-    max_concurrency=10
-)
+results = await map_parallel(summarize_chain, documents, max_concurrency=10)
 
 total_cost = sum(r.usage.cost_usd for r in results)
 print(f"Processed {len(results)} docs for ${total_cost:.2f}")
@@ -176,8 +176,8 @@ This is different from the caching above: the provider still answers, but reread
 OpenAI caches long prompts on its own. For Anthropic, turn it on:
 
 ```python
-provider = providers.anthropic(prompt_cache=True)   # entries last 5 minutes from last use
-provider = providers.anthropic(prompt_cache="1h")   # for gaps of 5 to 60 minutes
+provider = providers.anthropic(prompt_cache=True)  # entries last 5 minutes from last use
+provider = providers.anthropic(prompt_cache="1h")  # for gaps of 5 to 60 minutes
 await provider.complete(messages, prompt_cache=False)  # or decide per call
 ```
 
@@ -221,6 +221,7 @@ async def step1(ctx: Context) -> Context:
     ctx.set("user_id", 123)
     ctx.set("preferences", {"tone": "casual"})
     return ctx
+
 
 @chain.step()
 async def step2(ctx: Context) -> Context:
@@ -296,6 +297,7 @@ Turn any function into a tool. Its type hints become the schema and its docstrin
 from typing import Literal
 from catena import Message, providers, tool
 
+
 @tool
 def get_weather(city: str, units: Literal["c", "f"] = "c") -> str:
     """Get the current weather for a city.
@@ -306,15 +308,16 @@ def get_weather(city: str, units: Literal["c", "f"] = "c") -> str:
     """
     return f"22 degrees and sunny in {city}"
 
+
 provider = providers.openai()
 run = await provider.run_tools(
     [Message.user("What's the weather in Tokyo?")],
     tools=[get_weather],
 )
 
-print(run.content)          # "It's 22 degrees and sunny in Tokyo."
-print(run.turns)            # 2 model calls: one to ask for the tool, one to answer
-print(run.usage.cost_usd)   # total across both
+print(run.content)  # "It's 22 degrees and sunny in Tokyo."
+print(run.turns)  # 2 model calls: one to ask for the tool, one to answer
+print(run.usage.cost_usd)  # total across both
 ```
 
 `run_tools` calls the model, runs the tools it asks for (in parallel), sends the results back, and repeats until the model answers. Arguments are converted to the types you annotated (a dict becomes your Pydantic model, a string your Enum). A tool that raises, or arguments that don't fit, are reported to the model so it can recover. `max_turns` (default 10) caps the number of model calls; beyond it `ToolLoopError` is raised, carrying the conversation and cost so far.
@@ -340,10 +343,12 @@ Get validated, typed objects instead of strings. Requires `pip install "catena-a
 from datetime import date
 from pydantic import BaseModel
 
+
 class Invoice(BaseModel):
     company: str
     amount: float
     due_date: date
+
 
 result = await provider.complete_structured(
     [Message.user(f"Extract this invoice: {text}")],
@@ -351,9 +356,9 @@ result = await provider.complete_structured(
     retries=2,  # invalid output is sent back to the model with the error
 )
 
-result.output.amount      # float
-result.output.due_date    # datetime.date
-result.usage.cost_usd     # total across all attempts
+result.output.amount  # float
+result.output.due_date  # datetime.date
+result.usage.cost_usd  # total across all attempts
 ```
 
 Raises `StructuredOutputError` if the model can't produce valid output within the retry budget; its `usage` attribute holds what the failed attempts cost.
@@ -364,8 +369,9 @@ For output that isn't an object, such as a bare list, use a Pydantic `RootModel`
 class Tags(RootModel[list[str]]):
     pass
 
+
 result = await provider.complete_structured(messages, schema=Tags)
-result.output.root        # list[str]
+result.output.root  # list[str]
 ```
 
 ### Streaming
@@ -402,8 +408,8 @@ async def answer(ctx: Context) -> Context:
 # One-time setup, on the command line:
 #   llm keys set openai          (or: llm install llm-ollama, llm-gemini, ...)
 
-provider = providers.llm("gpt-6-luna")    # any id from `llm models`
-provider = providers.llm()                # your `llm models default`
+provider = providers.llm("gpt-6-luna")  # any id from `llm models`
+provider = providers.llm()  # your `llm models default`
 
 response = await provider.complete([Message.user("Hello!")])
 ```
@@ -537,7 +543,8 @@ provider = provider.cached(cache: Cache, ttl: float = None)
 
 ```bash
 pip install -e ".[dev,all]"
-python -m ruff check . && python -m mypy src && python -m pytest
+python -m ruff check . && python -m ruff format --check . && python -m mypy src && python -m pytest
+python -m ruff format .     # fix formatting
 
 pip install -e ".[docs]"
 zensical serve             # docs preview at http://localhost:8000

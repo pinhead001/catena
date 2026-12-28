@@ -59,7 +59,7 @@ store = RunStore(read_only=True)
 store.summary(since=time.time() - 86_400)  # spend, runs, calls, error rate
 store.costs(by="chain")
 store.runs(limit=20, status="error")
-store.run(run_id)                          # with its steps, calls and nested runs
+store.run(run_id)  # with its steps, calls and nested runs
 ```
 
 Use `with RunStore("runs.db"):` to record only inside a block, and
@@ -74,11 +74,15 @@ listen too, for example to send runs to your own database:
 ```python
 from catena import events
 
+
 class Printer:
     def on_run_start(self, run): ...
-    def on_run_end(self, run): print(run.chain, run.status, run.usage.cost_usd)
+    def on_run_end(self, run):
+        print(run.chain, run.status, run.usage.cost_usd)
+
     def on_step_end(self, step): ...
     def on_call_end(self, call): ...
+
 
 events.add_listener(Printer())
 ```

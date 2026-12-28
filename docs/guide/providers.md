@@ -5,8 +5,8 @@ A provider sends messages to a model and returns a [`Response`](../reference/mod
 ```python
 from catena import providers
 
-openai = providers.openai()          # gpt-6.2-sol
-anthropic = providers.anthropic()    # claude-opus-5-5
+openai = providers.openai()  # gpt-6.2-sol
+anthropic = providers.anthropic()  # claude-opus-5-5
 local = providers.llm("gpt-6-luna")  # any model the llm library reaches
 ```
 
@@ -15,16 +15,16 @@ local = providers.llm("gpt-6-luna")  # any model the llm library reaches
 ```python
 response = await provider.complete(
     messages,
-    model="...",          # override the provider's default
-    system="Be terse.",   # added after any system messages in `messages`
+    model="...",  # override the provider's default
+    system="Be terse.",  # added after any system messages in `messages`
     max_tokens=2_000,
-    temperature=0.2,      # sent only when given; many current models reject it
-    tools=[...],          # see Tools
-    tool_choice="auto",   # "auto", "none", "required", or one tool's name
+    temperature=0.2,  # sent only when given; many current models reject it
+    tools=[...],  # see Tools
+    tool_choice="auto",  # "auto", "none", "required", or one tool's name
 )
-response.content    # the text
-response.tool_calls # tools the model asked to call
-response.usage      # tokens and cost
+response.content  # the text
+response.tool_calls  # tools the model asked to call
+response.usage  # tokens and cost
 ```
 
 Other keyword arguments go to the provider's API unchanged, such as `reasoning_effort` for OpenAI or `output_config` for Anthropic.
@@ -35,9 +35,9 @@ Every provider also has [`stream()`](streaming.md), [`run_tools()`](tools.md), [
 
 ```python
 provider = providers.openai(
-    api_key=None,           # defaults to OPENAI_API_KEY
+    api_key=None,  # defaults to OPENAI_API_KEY
     model="gpt-6.2-sol",
-    base_url=None,          # any OpenAI-compatible server: Ollama, vLLM, a proxy
+    base_url=None,  # any OpenAI-compatible server: Ollama, vLLM, a proxy
 )
 ```
 
@@ -47,9 +47,9 @@ provider = providers.openai(
 
 ```python
 provider = providers.anthropic(
-    api_key=None,            # defaults to ANTHROPIC_API_KEY
+    api_key=None,  # defaults to ANTHROPIC_API_KEY
     model="claude-opus-5-5",
-    prompt_cache=False,      # True / "5m" or "1h": see Caching
+    prompt_cache=False,  # True / "5m" or "1h": see Caching
 )
 ```
 
@@ -70,8 +70,8 @@ llm models                     # list the model ids you can use
 ```
 
 ```python
-provider = providers.llm("gpt-6-luna")   # any id from `llm models`
-provider = providers.llm()               # your `llm models default`
+provider = providers.llm("gpt-6-luna")  # any id from `llm models`
+provider = providers.llm()  # your `llm models default`
 ```
 
 Tool calling, streaming and structured output all work; structured output uses the model's own schema support when its plugin has it. Model options go in as keyword arguments, e.g. `provider.complete(messages, seed=7)`. Keys come from llm's own key store. Cost is reported for models in Catena's [price table](cost-tracking.md) and is 0 for others, such as local models.
@@ -82,6 +82,7 @@ Subclass [`Provider`](../reference/providers.md#catena.providers.base.Provider) 
 
 ```python
 from catena import Provider, Response, StreamChunk, Usage
+
 
 class EchoProvider(Provider):
     default_model = "echo"

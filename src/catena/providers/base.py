@@ -58,9 +58,7 @@ def _metered_complete(
         finally:
             _metering.reset(token)
         charge_budgets(response.usage.cost_usd)
-        events.call_event(
-            self, response.model or model, started, status="ok", usage=response.usage
-        )
+        events.call_event(self, response.model or model, started, status="ok", usage=response.usage)
         return response
 
     return metered
@@ -232,9 +230,7 @@ class Provider(ABC):
         raw = ""
 
         for attempt in range(1, retries + 2):
-            response = await self.complete(
-                history, tools=[tool], tool_choice=tool.name, **kwargs
-            )
+            response = await self.complete(history, tools=[tool], tool_choice=tool.name, **kwargs)
             usage = usage + response.usage
 
             call = next((tc for tc in response.tool_calls if tc.name == tool.name), None)
@@ -378,9 +374,7 @@ class Provider(ABC):
 
         Charges the batch's cost to the budgets in force.
         """
-        await wait_until(
-            lambda: self._batch_finished(batch_id), batch_id, poll_interval, timeout
-        )
+        await wait_until(lambda: self._batch_finished(batch_id), batch_id, poll_interval, timeout)
         results = await self._batch_results(batch_id)
         charge_budgets(sum(r.usage.cost_usd for r in results if isinstance(r, Response)))
         now = time.time()
@@ -391,9 +385,7 @@ class Provider(ABC):
                 )
             else:
                 model = getattr(self, "default_model", "unknown")
-                events.call_event(
-                    self, model, now, status="error", error=str(result), batch=True
-                )
+                events.call_event(self, model, now, status="error", error=str(result), batch=True)
         return results
 
     async def _submit_batch(self, requests: list[list[Message]], kwargs: dict[str, Any]) -> str:
