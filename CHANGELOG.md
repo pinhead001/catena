@@ -18,6 +18,8 @@
   run start and end, step end and model call end.
 - **`iter_parallel`**: yields `(index, result)` as runs finish, buffering at
   most `max_concurrency` results, so memory stays flat however many inputs.
+- **`client=`** on the OpenAI and Anthropic providers: bring your own SDK
+  client, for Azure OpenAI or custom timeouts, retries and HTTP settings.
 
 ### Changed
 

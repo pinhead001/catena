@@ -146,7 +146,9 @@ class OpenAIProvider(Provider):
     """OpenAI API provider, or any server with an OpenAI-compatible API (`base_url`).
 
     OpenAI caches long prompts on its own; cache reads and writes show up in
-    each response's usage and cost.
+    each response's usage and cost. `client` takes an async client you made
+    yourself: `AsyncAzureOpenAI`, or `AsyncOpenAI` with its own timeout,
+    retries or HTTP settings.
 
     Example:
         ```python
@@ -164,7 +166,10 @@ class OpenAIProvider(Provider):
         api_key: str | None = None,
         model: str = "gpt-6.2-sol",
         base_url: str | None = None,
+        client: Any = None,
     ) -> None:
+        if client is not None and (api_key or base_url):
+            raise ValueError("Set api_key and base_url on the client itself, not beside client=")
         try:
             from openai import AsyncOpenAI
         except ImportError:
@@ -173,14 +178,17 @@ class OpenAIProvider(Provider):
             )
 
         self.default_model = model
-        self._client = AsyncOpenAI(
+        self._client: AsyncOpenAI = client or AsyncOpenAI(
             api_key=api_key or os.environ.get("OPENAI_API_KEY"),
             base_url=base_url,
         )
         # OpenAI takes max_completion_tokens (max_tokens is deprecated and rejected
         # by reasoning models); compatible servers may know only max_tokens.
         self._batch_retention: dict[str, bool] = {}  # batch id -> 24h cache retention
-        server = base_url or os.environ.get("OPENAI_BASE_URL")
+        if client is not None:
+            server: str | None = str(client.base_url)
+        else:
+            server = base_url or os.environ.get("OPENAI_BASE_URL")
         is_openai = server is None or "api.openai.com" in server
         self._max_tokens_name = "max_completion_tokens" if is_openai else "max_tokens"
 

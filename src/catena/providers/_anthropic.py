@@ -194,6 +194,9 @@ class AnthropicProvider(Provider):
     the model's minimum (512 to 4096 tokens) are not cached. Any call can
     override it with `prompt_cache=`.
 
+    `client` takes an async client you made yourself, such as
+    `AsyncAnthropic` with its own timeout, retries or HTTP settings.
+
     Example:
         ```python
         from catena import providers
@@ -210,7 +213,10 @@ class AnthropicProvider(Provider):
         api_key: str | None = None,
         model: str = "claude-opus-5-5",
         prompt_cache: PromptCache = False,
+        client: Any = None,
     ) -> None:
+        if client is not None and api_key:
+            raise ValueError("Set api_key on the client itself, not beside client=")
         try:
             from anthropic import AsyncAnthropic
         except ImportError:
@@ -221,7 +227,7 @@ class AnthropicProvider(Provider):
         _cache_control(prompt_cache)  # reject a bad value now, not on the first call
         self.default_model = model
         self.prompt_cache = prompt_cache
-        self._client = AsyncAnthropic(
+        self._client: AsyncAnthropic = client or AsyncAnthropic(
             api_key=api_key or os.environ.get("ANTHROPIC_API_KEY"),
         )
 

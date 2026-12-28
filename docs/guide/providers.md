@@ -60,6 +60,24 @@ Notes for current Claude models:
 - `max_tokens` defaults to 16,000, since thinking counts toward it.
 - [Prompt caching](caching.md#prompt-caching) can cut the cost of chains and tool loops a lot.
 
+## Your own SDK client
+
+For timeouts, retries, HTTP settings or Azure, make the async client yourself and pass it in:
+
+```python
+from anthropic import AsyncAnthropic
+from openai import AsyncAzureOpenAI
+
+claude = providers.anthropic(client=AsyncAnthropic(timeout=300, max_retries=3))
+
+azure = providers.openai(
+    client=AsyncAzureOpenAI(azure_endpoint="https://example.openai.azure.com", api_version="..."),
+    model="my-deployment",
+)
+```
+
+Azure calls are priced by deployment name. If it doesn't contain a known model id, add its price with [`set_price()`](cost-tracking.md), or its cost is tracked as $0 and spending caps can't stop it.
+
 ## Any model, via `llm`
 
 [`llm`](https://llm.datasette.io) reaches dozens of hosted and local models through plugins. `providers.llm()` puts all of them behind Catena. Requires `pip install "catena-ai[llm]"`.

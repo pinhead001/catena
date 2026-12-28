@@ -28,7 +28,8 @@ def openai(**kwargs: Any) -> Provider:
     """Create an OpenAI provider (or one for any OpenAI-compatible server).
 
     Keyword arguments go to `OpenAIProvider`: `api_key` (default:
-    `OPENAI_API_KEY`), `model` (default `gpt-6.2-sol`) and `base_url`.
+    `OPENAI_API_KEY`), `model` (default `gpt-6.2-sol`), `base_url`, and
+    `client` (your own async client, such as `AsyncAzureOpenAI`).
     """
     from catena.providers._openai import OpenAIProvider
 
@@ -39,8 +40,9 @@ def anthropic(**kwargs: Any) -> Provider:
     """Create an Anthropic provider.
 
     Keyword arguments go to `AnthropicProvider`: `api_key` (default:
-    `ANTHROPIC_API_KEY`), `model` (default `claude-opus-5-5`) and
-    `prompt_cache` (False, True / "5m", or "1h").
+    `ANTHROPIC_API_KEY`), `model` (default `claude-opus-5-5`),
+    `prompt_cache` (False, True / "5m", or "1h"), and `client` (your own
+    async client).
     """
     from catena.providers._anthropic import AnthropicProvider
 
