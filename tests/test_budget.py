@@ -277,3 +277,105 @@ def test_built_in_providers_are_metered():
     for cls in classes:
         assert hasattr(cls.complete, "__wrapped__"), cls
         assert hasattr(cls.stream, "__wrapped__"), cls
+
+
+class SlowProvider(Provider):
+    """Never finishes a reply in time. 4,000 prompt characters cost an estimated $0.004."""
+
+    default_model = "claude-opus-5-5"
+
+    def __init__(self, error: Exception | None = None) -> None:
+        self.error = error
+        self.calls = 0
+
+    async def complete(self, messages, **kwargs):  # type: ignore[no-untyped-def]
+        self.calls += 1
+        if self.error:
+            raise self.error
+        await asyncio.sleep(30)
+
+    async def stream(self, messages, **kwargs):  # type: ignore[no-untyped-def]
+        self.calls += 1
+        yield StreamChunk(delta="y" * 400)
+        await asyncio.sleep(30)
+
+
+PROMPT = [Message.user("x" * 4000)]
+
+
+@pytest.mark.asyncio
+async def test_a_call_cut_off_by_a_timeout_is_charged_for_its_prompt():
+    with budget(1) as spend:
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(SlowProvider().complete(PROMPT), timeout=0.01)
+
+    assert spend.spent_usd == pytest.approx(0.004)
+
+
+@pytest.mark.asyncio
+async def test_a_budget_stops_a_step_that_keeps_timing_out():
+    provider = SlowProvider()
+    chain = Chain(name="slow")
+
+    @chain.step(retries=10, retry_delay=0, timeout=0.01)
+    async def call(ctx: Context) -> Context:
+        ctx.add_response(await provider.complete(PROMPT))
+        return ctx
+
+    with budget(0.01):
+        with pytest.raises(BudgetExceededError):
+            await chain.run("go")
+
+    assert provider.calls == 3  # $0.004 each: the third passes $0.01
+
+
+@pytest.mark.asyncio
+async def test_an_sdk_timeout_is_charged_but_other_errors_are_not():
+    class APITimeoutError(Exception):  # the name both SDKs use; not a TimeoutError
+        pass
+
+    with budget(1) as timed_out, pytest.raises(APITimeoutError):
+        await SlowProvider(APITimeoutError("Request timed out.")).complete(PROMPT)
+    with budget(1) as refused, pytest.raises(RuntimeError):
+        await SlowProvider(RuntimeError("bad request")).complete(PROMPT)
+
+    assert timed_out.spent_usd == pytest.approx(0.004)
+    assert refused.spent_usd == 0
+
+
+@pytest.mark.asyncio
+async def test_a_stream_cut_off_is_charged_for_prompt_and_text_received():
+    async def read(provider: Provider) -> None:
+        async for _ in provider.stream(PROMPT):
+            pass
+
+    with budget(1) as spend:
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(read(SlowProvider()), timeout=0.01)
+
+    assert spend.spent_usd == pytest.approx(0.004 + 0.002)
+
+
+@pytest.mark.asyncio
+async def test_a_cut_off_call_through_a_wrapping_provider_is_charged_once():
+    class Router(Provider):
+        default_model = "claude-opus-5-5"
+
+        async def complete(self, messages, **kwargs):  # type: ignore[no-untyped-def]
+            return await SlowProvider().complete(messages)
+
+        async def stream(self, messages, **kwargs):  # type: ignore[no-untyped-def]
+            async for chunk in SlowProvider().stream(messages):
+                yield chunk
+
+    async def read() -> None:
+        async for _ in Router().stream(PROMPT):
+            pass
+
+    with budget(1) as completed, pytest.raises(TimeoutError):
+        await asyncio.wait_for(Router().complete(PROMPT), timeout=0.01)
+    with budget(1) as streamed, pytest.raises(TimeoutError):
+        await asyncio.wait_for(read(), timeout=0.01)
+
+    assert completed.spent_usd == pytest.approx(0.004)
+    assert streamed.spent_usd == pytest.approx(0.006)

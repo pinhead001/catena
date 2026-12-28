@@ -38,7 +38,8 @@ class Budget:
 
     Spending is checked before each call, so a budget can be overrun by the
     cost of the calls already under way when it is reached: at most one per
-    concurrent run.
+    concurrent run. A call cut off by a timeout or cancellation reports no
+    usage, so it is charged an estimate: its prompt, and any text streamed.
     """
 
     max_cost_usd: float
