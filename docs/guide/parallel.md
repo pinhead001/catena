@@ -13,8 +13,8 @@ print(f"${sum(r.usage.cost_usd for r in results):.2f}")
 ```
 
 Inputs can be strings, message lists or contexts, as for `chain.run()`, in any
-iterable or async iterable. They are read as workers free up, so a generator
-over a million rows never holds them all in memory.
+iterable or async iterable, and are read as workers free up. The returned list
+holds every result, so for very large jobs use `iter_parallel`.
 
 ## Results as they finish
 
